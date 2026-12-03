@@ -30,7 +30,8 @@
 
   /* Neutrals & semantic surfaces */
   --color-surface: #FBFBFC;              /* ground */
-  --color-surface-soft: #F3F5F8;         /* sky_soft */
+  --color-surface-soft-rgb: 243 245 248; /* #F3F5F8 sky_soft */
+  --color-surface-soft: rgb(var(--color-surface-soft-rgb));
   --color-surface-card: #FFFFFF;         /* white */
   --color-surface-border: #E3E6EA;       /* line */
   --color-surface-border-hover: #CBD2DB;
@@ -41,7 +42,8 @@
   --color-focus-outline: #F59222;        /* kesar focus outline */
 
   /* Model family surfaces, labels, feature & footer */
-  --color-surface-sky: #D6EAFB;
+  --color-surface-sky-rgb: 214 234 251;  /* #D6EAFB sky */
+  --color-surface-sky: rgb(var(--color-surface-sky-rgb));
   --color-surface-tan: #D8C6BA;
   --color-surface-tan-ink: #5E412D;
   --color-surface-peach: #E8DFCB;
