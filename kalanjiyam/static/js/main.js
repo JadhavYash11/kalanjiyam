@@ -10,6 +10,7 @@ import SortableList from './sortable-list';
 import SearchBar from './search-bar';
 import topKTracker, { DEFAULT_TOPICS } from './topk-search';
 import booksCatalog from './books-catalog';
+import AmbientParticles from './ambient-particles';
 
 window.addEventListener('alpine:init', () => {
   const $drawer = document.getElementById('mobile-drawer');
@@ -56,4 +57,5 @@ window.addEventListener('alpine:init', () => {
 
 (() => {
   HamburgerButton.init();
+  AmbientParticles.init();
 })();
