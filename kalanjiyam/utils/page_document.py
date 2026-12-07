@@ -309,7 +309,9 @@ def _new_block_id() -> str:
 def _strip_html_tags(text: str) -> str:
     if not text:
         return ""
-    return re.sub(r"<[^>]*>", "", text)
+    cleaned = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<[^>]*>", "", cleaned)
+    return html.unescape(cleaned)
 
 
 def _clamp_confidence(value: Any) -> float | None:

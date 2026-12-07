@@ -369,6 +369,35 @@ def run_ocr_for_page(
     )
 
 
+def _get_unedited_pages(session, db_project, bot_user_id: int | None):
+    """Return pages that have not been manually edited by a human.
+
+    Pages containing only bot-generated OCR revisions or direct
+    machine-readable PDF extraction (``pdf:extracted``) remain eligible for
+    batch OCR if the user prefers running OCR.
+    """
+    from sqlalchemy import or_
+    from kalanjiyam.utils.pdf_extract import PDF_EXTRACTED_VERSION_KEY
+
+    edited_page_ids = {
+        row[0]
+        for row in session.query(db.Revision.page_id)
+        .outerjoin(db.PageVersion, db.Revision.page_version_id == db.PageVersion.id)
+        .filter(db.Revision.project_id == db_project.id)
+        .filter(
+            or_(db.Revision.author_id == None, db.Revision.author_id != bot_user_id)
+        )
+        .filter(
+            or_(
+                db.PageVersion.version_key == None,
+                db.PageVersion.version_key != PDF_EXTRACTED_VERSION_KEY,
+            )
+        )
+        .all()
+    }
+    return [p for p in db_project.pages if p.id not in edited_page_ids]
+
+
 def run_ocr_for_project(
     app_env: str,
     project: db.Project,
@@ -381,8 +410,6 @@ def run_ocr_for_project(
     """Create a `group` task to run OCR on a project."""
     flask_app = create_config_only_app(app_env)
     with flask_app.app_context():
-        from sqlalchemy import or_
-
         from kalanjiyam.models.batch import BatchItem, BatchJob, BatchOcrPage
 
         session = q.get_session()
@@ -393,16 +420,7 @@ def run_ocr_for_project(
         if not db_project:
             return None
 
-        edited_page_ids = {
-            row[0]
-            for row in session.query(db.Revision.page_id)
-            .filter(db.Revision.project_id == db_project.id)
-            .filter(
-                or_(db.Revision.author_id == None, db.Revision.author_id != bot_user_id)
-            )
-            .all()
-        }
-        unedited_pages = [p for p in db_project.pages if p.id not in edited_page_ids]
+        unedited_pages = _get_unedited_pages(session, db_project, bot_user_id)
 
         if unedited_pages:
             # Create BatchJob and BatchItem for UI-triggered batch OCR
@@ -1047,16 +1065,7 @@ def run_enhanced_ocr_for_project(
         if not db_project:
             return None
 
-        edited_page_ids = {
-            row[0]
-            for row in session.query(db.Revision.page_id)
-            .filter(db.Revision.project_id == db_project.id)
-            .filter(
-                or_(db.Revision.author_id == None, db.Revision.author_id != bot_user_id)
-            )
-            .all()
-        }
-        unedited_pages = [p for p in db_project.pages if p.id not in edited_page_ids]
+        unedited_pages = _get_unedited_pages(session, db_project, bot_user_id)
 
         if unedited_pages:
             batch_job = BatchJob(

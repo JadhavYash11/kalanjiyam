@@ -257,3 +257,43 @@ def test_get_version_display_name(flask_app):
             name_tr_legacy = get_version_display_name("TR:indictrans3:sa->en")
             assert "Translation 1" in str(name_tr_legacy)
             assert "SA → EN" in str(name_tr_legacy)
+
+            name_pdf = get_version_display_name("pdf:extracted")
+            assert "PDF Text Extraction" in str(name_pdf)
+
+
+def test_pdf_extracted_version_resolution_and_ocr_override(flask_app):
+    """Verify pdf:extracted loads by default and newer OCR or main overrides it cleanly."""
+    import datetime
+
+    with flask_app.app_context():
+        session = get_session()
+        project = session.query(db.Project).filter_by(slug="test-project").first()
+        page = db.Page(project_id=project.id, slug="test-pdf-ver-pytest", order=204, status_id=1)
+        session.add(page)
+        session.commit()
+
+        u_p1 = session.query(db.User).filter_by(username="u-basic").first()
+
+        try:
+            now = datetime.datetime.now(datetime.timezone.utc)
+            t1 = now - datetime.timedelta(hours=2)
+            t2 = now - datetime.timedelta(hours=1)
+
+            pv_pdf = db.PageVersion(page_id=page.id, version_key="pdf:extracted", version=1, updated_at=t1)
+            session.add(pv_pdf)
+            session.commit()
+
+            _, active_key = resolve_version_keys(u_p1, page)
+            assert active_key == "pdf:extracted"
+
+            # User runs OCR later -> newer OCR track becomes active while pdf:extracted stays in history
+            pv_ocr = db.PageVersion(page_id=page.id, version_key="ocr:gemma_ocr", version=1, updated_at=t2)
+            session.add(pv_ocr)
+            session.commit()
+
+            _, active_key = resolve_version_keys(u_p1, page)
+            assert active_key == "ocr:gemma_ocr"
+        finally:
+            session.delete(page)
+            session.commit()

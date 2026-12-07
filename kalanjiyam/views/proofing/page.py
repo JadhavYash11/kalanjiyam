@@ -219,7 +219,7 @@ def resolve_version_keys(user, page) -> tuple:
             "TR:"
         ):
             return 4
-        elif v.version_key.startswith("ocr:"):
+        elif v.version_key.startswith("ocr:") or v.version_key == "pdf:extracted":
             return 5
         elif v.version_key.startswith("chat-structure:"):
             return 6
@@ -364,6 +364,8 @@ def get_version_display_name(version_key: str) -> str:
             engine=real_label,
             languages=lang_display,
         )
+    elif version_key == "pdf:extracted":
+        return _l("PDF Text Extraction")
     elif version_key.startswith("chat-structure:"):
         return _l("Structure Extraction")
     return version_key

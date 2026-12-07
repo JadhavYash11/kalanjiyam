@@ -199,3 +199,70 @@ def test_documents_to_pdf__empty_pages():
     assert len(doc) == 1
     doc.close()
 
+
+def test_documents_to_pdf__heading_subheading_footnote_formatting(monkeypatch):
+    from unittest.mock import MagicMock
+    import fitz
+    from kalanjiyam.utils.page_document import Block, PageDocument
+
+    project = MagicMock()
+    project.slug = "formatted-pdf-export"
+
+    page = MagicMock()
+    page.slug = "1"
+    page.page_width = 595
+    page.page_height = 842
+
+    rev = MagicMock()
+    rev.content = "Heading Subheading Footnote"
+    blocks = [
+        Block(id="b1", type="heading", bbox=[40, 40, 550, 100], content="Main Heading", reading_order=1),
+        Block(id="b2", type="subheading", bbox=[40, 110, 550, 160], content="Sub Heading", reading_order=2),
+        Block(id="b3", type="paragraph", bbox=[40, 170, 550, 260], content="Body <strong>bold</strong> text.", reading_order=3),
+        Block(id="b4", type="footnote", bbox=[40, 740, 550, 800], content="1. Footnote note.", reading_order=4),
+    ]
+    doc_obj = PageDocument(
+        page_width=595,
+        page_height=842,
+        content_format="blocks",
+        pipeline="pdf_native",
+        layout_html=None,
+        blocks=blocks,
+    )
+    page.revisions = [rev]
+
+    monkeypatch.setattr(
+        "kalanjiyam.utils.document_storage.load_revision_document",
+        lambda r: {"blocks": [b.to_dict() for b in blocks]},
+    )
+    monkeypatch.setattr(
+        "kalanjiyam.utils.page_document.document_for_revision",
+        lambda r, p: doc_obj,
+    )
+
+    pdf_bytes = pu.documents_to_pdf(project, [page])
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    assert len(doc) == 1
+    text = doc[0].get_text()
+    assert "Main Heading" in text
+    assert "Sub Heading" in text
+    assert "Body bold text." in text
+    assert "Footnote note." in text
+
+    # Check rendered font sizes differentiate heading > body > footnote
+    span_sizes = {}
+    for blk in doc[0].get_text("dict")["blocks"]:
+        if blk.get("type") != 0:
+            continue
+        for line in blk.get("lines", []):
+            for span in line.get("spans", []):
+                stext = (span.get("text") or "").strip()
+                if "Main" in stext:
+                    span_sizes["heading"] = span["size"]
+                elif "Body" in stext:
+                    span_sizes["body"] = span["size"]
+                elif "Footnote" in stext:
+                    span_sizes["footnote"] = span["size"]
+    doc.close()
+    assert span_sizes["heading"] > span_sizes["body"] > span_sizes["footnote"]
+

@@ -313,6 +313,101 @@
           </div>
         </div>
 
+        <!-- Dynamic Settings for PDF Documents -->
+        <div class="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3" x-show="isPdf" x-cloak x-transition>
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs font-bold text-slate-600 uppercase tracking-wider">{{ _('PDF Extraction & OCR Mode') }}</h4>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              {{ _('Saves OCR Tokens') }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <!-- Option A: Smart Extract (Default) -->
+            <div class="p-3 rounded-xl border-2 transition-all cursor-pointer text-left"
+              :class="pdfExtractMode === 'auto' ? 'border-royalblue bg-royalblue/5' : 'border-slate-200 bg-white hover:border-slate-300'"
+              @click="if (isPdf) { pdfExtractMode = 'auto' }">
+              <label class="flex items-center cursor-pointer">
+                <input type="radio" name="pdf_extract_mode" value="auto" x-model="pdfExtractMode" :disabled="!isPdf"
+                  class="w-4 h-4 text-royalblue border-slate-300 focus:ring-royalblue">
+                <span class="ml-2 font-bold text-slate-800 text-xs sm:text-sm">{{ _('Smart Extract (Recommended)') }}</span>
+              </label>
+              <p class="text-[11px] text-slate-500 mt-1 ml-6 leading-relaxed">
+                {{ _('Extracts text & formatting directly from machine-readable PDFs without OCR, and converts pages into images so you can still run OCR if preferred.') }}
+              </p>
+            </div>
+
+            <!-- Option B: Images Only (Prefer OCR) -->
+            <div class="p-3 rounded-xl border-2 transition-all cursor-pointer text-left"
+              :class="pdfExtractMode === 'ocr_only' ? 'border-royalblue bg-royalblue/5' : 'border-slate-200 bg-white hover:border-slate-300'"
+              @click="if (isPdf) { pdfExtractMode = 'ocr_only' }">
+              <label class="flex items-center cursor-pointer">
+                <input type="radio" name="pdf_extract_mode" value="ocr_only" x-model="pdfExtractMode" :disabled="!isPdf"
+                  class="w-4 h-4 text-royalblue border-slate-300 focus:ring-royalblue">
+                <span class="ml-2 font-bold text-slate-800 text-xs sm:text-sm">{{ _('Images Only (Prefer OCR)') }}</span>
+              </label>
+              <p class="text-[11px] text-slate-500 mt-1 ml-6 leading-relaxed">
+                {{ _('Skips embedded PDF text extraction and converts pages to images only, ready for manual or batch OCR.') }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Formatting Controls for Machine-Readable PDFs -->
+          <div class="p-3.5 bg-white rounded-xl border border-slate-200" x-show="pdfExtractMode === 'auto'" x-transition>
+            <input type="hidden" name="pdf_options_submitted" value="1" :disabled="!isPdf || pdfExtractMode !== 'auto'">
+            <div class="flex items-center justify-between gap-2 mb-2.5">
+              <span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">{{ _('PDF Formatting Options') }}</span>
+              <span class="text-[10px] text-slate-400 font-medium">{{ _('Applied when PDF has embedded text') }}</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700">
+              <label class="flex items-start gap-2 cursor-pointer select-none p-1.5 rounded-lg hover:bg-slate-50">
+                <input type="checkbox" name="pdf_preserve_formatting" value="1" x-model="pdfOptions.preserveFormatting" :disabled="!isPdf || pdfExtractMode !== 'auto'"
+                  class="mt-0.5 w-3.5 h-3.5 rounded text-royalblue border-slate-300 focus:ring-royalblue">
+                <div>
+                  <span class="font-semibold text-slate-800 block">{{ _('Preserve Headings & Styles') }}</span>
+                  <span class="text-[10px] text-slate-400">{{ _('Keep headings, bold, italic & superscripts') }}</span>
+                </div>
+              </label>
+
+              <label class="flex items-start gap-2 cursor-pointer select-none p-1.5 rounded-lg hover:bg-slate-50">
+                <input type="checkbox" name="pdf_extract_tables" value="1" x-model="pdfOptions.extractTables" :disabled="!isPdf || pdfExtractMode !== 'auto'"
+                  class="mt-0.5 w-3.5 h-3.5 rounded text-royalblue border-slate-300 focus:ring-royalblue">
+                <div>
+                  <span class="font-semibold text-slate-800 block">{{ _('Detect & Extract Tables') }}</span>
+                  <span class="text-[10px] text-slate-400">{{ _('Convert PDF tables into editable HTML grids') }}</span>
+                </div>
+              </label>
+
+              <label class="flex items-start gap-2 cursor-pointer select-none p-1.5 rounded-lg hover:bg-slate-50">
+                <input type="checkbox" name="pdf_extract_images" value="1" x-model="pdfOptions.extractImages" :disabled="!isPdf || pdfExtractMode !== 'auto'"
+                  class="mt-0.5 w-3.5 h-3.5 rounded text-royalblue border-slate-300 focus:ring-royalblue">
+                <div>
+                  <span class="font-semibold text-slate-800 block">{{ _('Extract Embedded Figures') }}</span>
+                  <span class="text-[10px] text-slate-400">{{ _('Crop and link figures & illustrations') }}</span>
+                </div>
+              </label>
+
+              <label class="flex items-start gap-2 cursor-pointer select-none p-1.5 rounded-lg hover:bg-slate-50">
+                <input type="checkbox" name="pdf_reflow_paragraphs" value="1" x-model="pdfOptions.reflowParagraphs" :disabled="!isPdf || pdfExtractMode !== 'auto'"
+                  class="mt-0.5 w-3.5 h-3.5 rounded text-royalblue border-slate-300 focus:ring-royalblue">
+                <div>
+                  <span class="font-semibold text-slate-800 block">{{ _('Reflow Wrapped Lines') }}</span>
+                  <span class="text-[10px] text-slate-400">{{ _('Uncheck to keep exact line breaks (e.g. verse)') }}</span>
+                </div>
+              </label>
+
+              <label class="flex items-start gap-2 cursor-pointer select-none p-1.5 rounded-lg hover:bg-slate-50 sm:col-span-2">
+                <input type="checkbox" name="pdf_include_headers_footers" value="1" x-model="pdfOptions.includeHeadersFooters" :disabled="!isPdf || pdfExtractMode !== 'auto'"
+                  class="mt-0.5 w-3.5 h-3.5 rounded text-royalblue border-slate-300 focus:ring-royalblue">
+                <div>
+                  <span class="font-semibold text-slate-800 block">{{ _('Include Running Headers & Page Numbers') }}</span>
+                  <span class="text-[10px] text-slate-400">{{ _('Keep margin headers and page numbers as tagged blocks in Replica mode') }}</span>
+                </div>
+              </label>
+            </div>
+          </div>
+        </div>
+
         <!-- 2. Describe: Book / Manuscript Title -->
         <div x-show="(!isDocx || docxWorkflow === 'project') && (!isImage || fileCount <= 1 || groupImages) && !(isPdf && fileCount > 1)" x-transition>
           <label for="local_title" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
@@ -539,6 +634,14 @@ function createProjectApp() {
     pdfFileNames: [],
     totalFileSizeStr: '',
     docxWorkflow: 'direct',
+    pdfExtractMode: 'auto',
+    pdfOptions: {
+      preserveFormatting: true,
+      extractTables: true,
+      extractImages: true,
+      reflowParagraphs: true,
+      includeHeadersFooters: true,
+    },
     sourceLang: 'sa',
     targetLang: 'en',
     transLanguages: {{ (languages or [])|tojson }},

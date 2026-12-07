@@ -43,6 +43,23 @@ if (!document.getElementById('ocr-replica-styles')) {
     .ocr-replica-block p {
       margin: 0 !important;
     }
+    .ocr-replica-block--heading {
+      font-size: clamp(13px, 1.75cqw, 32px) !important;
+      font-weight: 700 !important;
+      line-height: 1.25 !important;
+    }
+    .ocr-replica-block--subheading {
+      font-size: clamp(11px, 1.45cqw, 26px) !important;
+      font-weight: 600 !important;
+      line-height: 1.3 !important;
+    }
+    .ocr-replica-block--footnote,
+    .ocr-replica-block--caption,
+    .ocr-replica-block--running-header,
+    .ocr-replica-block--page-number {
+      font-size: clamp(9px, 1.0cqw, 18px) !important;
+      color: #475569;
+    }
     .ocr-replica-block table td[contenteditable="true"]:focus,
     .ocr-replica-block table th[contenteditable="true"]:focus {
       outline: 1.5px solid #2563eb !important;

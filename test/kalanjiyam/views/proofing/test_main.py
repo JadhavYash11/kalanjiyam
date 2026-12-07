@@ -1167,3 +1167,124 @@ def test_project_stats_sql_aggregation(superadmin_client):
         assert "4 pages" in resp.text
         assert "50%" in resp.text
 
+
+def test_create_project_pdf_extract_mode_and_options_passed(moderator_client):
+    """Test single and batch PDF uploads forward pdf_extract_mode and formatting options."""
+    import io
+    from unittest.mock import Mock, patch
+
+    import kalanjiyam.database as db
+    import kalanjiyam.queries as q
+
+    session = q.get_session()
+    tenant = q.get_or_create_open_tenant()
+    user = session.query(db.User).filter_by(username="u-moderator").first()
+    user.organization_id = tenant.id
+    session.commit()
+
+    single_data = {
+        "pdf_source": "local",
+        "local_title": "Native Formatting Book",
+        "license": "public",
+        "pdf_extract_mode": "auto",
+        "pdf_options_submitted": "1",
+        "pdf_preserve_formatting": "1",
+        "pdf_extract_tables": "1",
+        "local_file": (io.BytesIO(b"%PDF-1.4 dummy"), "native.pdf"),
+    }
+
+    with (
+        patch("kalanjiyam.utils.storage.LocalStorage.save"),
+        patch("kalanjiyam.tasks.projects.create_project.delay") as mock_task,
+    ):
+        mock_task.return_value = Mock(id="mock-pdf-task", status="PENDING")
+        resp = moderator_client.post(
+            "/proofing/create-project",
+            data=single_data,
+            content_type="multipart/form-data",
+        )
+        assert resp.status_code == 200
+        mock_task.assert_called_once()
+        kwargs = mock_task.call_args[1]
+        assert kwargs["pdf_extract_mode"] == "auto"
+        assert kwargs["pdf_extract_options"] == {
+            "preserve_formatting": True,
+            "extract_tables": True,
+            "extract_images": False,
+            "reflow_paragraphs": False,
+            "include_headers_footers": False,
+        }
+
+    ocr_only_data = {
+        "pdf_source": "local",
+        "local_title": "Force OCR Book",
+        "license": "public",
+        "pdf_extract_mode": "ocr_only",
+        "local_file": (io.BytesIO(b"%PDF-1.4 dummy"), "force_ocr.pdf"),
+    }
+
+    with (
+        patch("kalanjiyam.utils.storage.LocalStorage.save"),
+        patch("kalanjiyam.tasks.projects.create_project.delay") as mock_task,
+    ):
+        mock_task.return_value = Mock(id="mock-pdf-ocr-task", status="PENDING")
+        resp = moderator_client.post(
+            "/proofing/create-project",
+            data=ocr_only_data,
+            content_type="multipart/form-data",
+        )
+        assert resp.status_code == 200
+        kwargs = mock_task.call_args[1]
+        assert kwargs["pdf_extract_mode"] == "ocr_only"
+        assert kwargs["pdf_extract_options"] is None
+
+
+def test_create_project_batch_pdf_extract_mode_and_options_passed(moderator_client):
+    """Batch PDF uploads forward pdf_extract_mode and pdf_extract_options to create_batch_pdf_projects."""
+    import io
+    from unittest.mock import Mock, patch
+
+    import kalanjiyam.database as db
+    import kalanjiyam.queries as q
+
+    session = q.get_session()
+    tenant = q.get_or_create_open_tenant()
+    user = session.query(db.User).filter_by(username="u-moderator").first()
+    user.organization_id = tenant.id
+    session.commit()
+
+    batch_data = {
+        "pdf_source": "local",
+        "license": "public",
+        "pdf_extract_mode": "auto",
+        "pdf_options_submitted": "1",
+        "pdf_preserve_formatting": "1",
+        "pdf_reflow_paragraphs": "1",
+        "local_file": [
+            (io.BytesIO(b"%PDF-1.4 dummy 1"), "batch_opt_one.pdf"),
+            (io.BytesIO(b"%PDF-1.4 dummy 2"), "batch_opt_two.pdf"),
+        ],
+    }
+
+    with (
+        patch("kalanjiyam.utils.storage.LocalStorage.save"),
+        patch("kalanjiyam.tasks.projects.create_batch_pdf_projects.apply_async") as mock_batch_task,
+    ):
+        mock_batch_task.return_value = Mock(id="mock-batch-pdf-opts", status="PENDING")
+        resp = moderator_client.post(
+            "/proofing/create-project",
+            data=batch_data,
+            content_type="multipart/form-data",
+        )
+        assert resp.status_code == 200
+        mock_batch_task.assert_called_once()
+        task_kwargs = mock_batch_task.call_args.kwargs["kwargs"]
+        assert task_kwargs["pdf_extract_mode"] == "auto"
+        assert task_kwargs["pdf_extract_options"] == {
+            "preserve_formatting": True,
+            "extract_tables": False,
+            "extract_images": False,
+            "reflow_paragraphs": True,
+            "include_headers_footers": False,
+        }
+

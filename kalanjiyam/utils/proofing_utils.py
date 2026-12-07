@@ -1393,8 +1393,17 @@ def documents_to_pdf(project, pages) -> bytes:
                         # Select active font for this text block
                         active_font = _get_font_for_text(text)
 
+                        block_fontsize = 10
+                        lower_text = text.lower()
+                        if block.type == "heading" and not lower_text.startswith("<h"):
+                            text = f"<h2>{text}</h2>"
+                        elif block.type == "subheading" and not lower_text.startswith("<h"):
+                            text = f"<h3>{text}</h3>"
+                        elif block.type in ("footnote", "caption", "running-header", "page-number"):
+                            block_fontsize = 8
+
                         # Insert the text block preserving styles
-                        _insert_styled_text(pdf_page, rect, text, active_font, 10)
+                        _insert_styled_text(pdf_page, rect, text, active_font, block_fontsize)
             else:
                 # Fallback: if there's no structured document model, draw raw content
                 text = getattr(rev, "content", "") or ""

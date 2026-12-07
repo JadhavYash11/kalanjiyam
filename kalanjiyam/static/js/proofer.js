@@ -451,6 +451,7 @@ export default () => ({
     if (found) return found.display_name;
 
     if (versionKey === 'main') return 'Main Branch';
+    if (versionKey === 'pdf:extracted') return 'PDF Text Extraction';
     if (versionKey === 'role:p1') return 'Legacy Consolidated P1';
     if (versionKey === 'role:p2') return 'Legacy Consolidated P2';
     if (versionKey.startsWith('ocr:enhanced:')) {

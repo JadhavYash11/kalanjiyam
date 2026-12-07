@@ -1749,6 +1749,32 @@ def create_project():
             )
             session.commit()
 
+        is_pdf_upload = bool(source_pdf_key or is_batch_pdf_upload)
+        pdf_extract_mode = "auto"
+        pdf_extract_options = None
+        if is_pdf_upload:
+            raw_pdf_mode = (request.form.get("pdf_extract_mode") or "auto").strip().lower()
+            pdf_extract_mode = (
+                raw_pdf_mode if raw_pdf_mode in ("auto", "ocr_only") else "auto"
+            )
+            if pdf_extract_mode == "auto" and "pdf_options_submitted" in request.form:
+                def _pdf_flag(field_name: str) -> bool:
+                    return str(request.form.get(field_name, "")).lower() in (
+                        "1",
+                        "true",
+                        "on",
+                        "yes",
+                        "y",
+                    )
+
+                pdf_extract_options = {
+                    "preserve_formatting": _pdf_flag("pdf_preserve_formatting"),
+                    "extract_tables": _pdf_flag("pdf_extract_tables"),
+                    "extract_images": _pdf_flag("pdf_extract_images"),
+                    "reflow_paragraphs": _pdf_flag("pdf_reflow_paragraphs"),
+                    "include_headers_footers": _pdf_flag("pdf_include_headers_footers"),
+                }
+
         if is_batch_pdf_upload:
             if not current_user.is_authenticated:
                 task = project_tasks.create_batch_pdf_projects.apply_async(
@@ -1760,6 +1786,8 @@ def create_project():
                         "org_slug": org_slug,
                         "folder": folder_val,
                         "tags": tags_val,
+                        "pdf_extract_mode": pdf_extract_mode,
+                        "pdf_extract_options": pdf_extract_options,
                     },
                     queue="low_priority",
                     priority=PRIORITY_LOW,
@@ -1773,6 +1801,8 @@ def create_project():
                         "org_slug": org_slug,
                         "folder": folder_val,
                         "tags": tags_val,
+                        "pdf_extract_mode": pdf_extract_mode,
+                        "pdf_extract_options": pdf_extract_options,
                     },
                     priority=PRIORITY_BATCH,
                 )
@@ -1804,6 +1834,14 @@ def create_project():
                     priority=PRIORITY_BATCH,
                 )
         else:
+            extra_pdf_kwargs = (
+                {
+                    "pdf_extract_mode": pdf_extract_mode,
+                    "pdf_extract_options": pdf_extract_options,
+                }
+                if is_pdf_upload
+                else {}
+            )
             if not current_user.is_authenticated:
                 # Guest split task is routed to low-priority queue
                 task = project_tasks.create_project.apply_async(
@@ -1818,6 +1856,7 @@ def create_project():
                         "org_slug": org_slug,
                         "folder": folder_val,
                         "tags": tags_val,
+                        **extra_pdf_kwargs,
                     },
                     queue="low_priority",
                     priority=PRIORITY_LOW,
@@ -1833,6 +1872,7 @@ def create_project():
                     org_slug=org_slug,
                     folder=folder_val,
                     tags=tags_val,
+                    **extra_pdf_kwargs,
                 )
 
         from kalanjiyam.utils.user_tasks import add_user_task, get_user_identifier
