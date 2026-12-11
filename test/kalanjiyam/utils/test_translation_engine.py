@@ -325,7 +325,7 @@ class TestBharatGenTranslateEngine:
             mock_client.post.assert_called_once()
             call_kwargs = mock_client.post.call_args[1]
             assert call_kwargs["headers"]["Authorization"] == "Bearer test-token"
-            assert call_kwargs["json"]["model"] == "bharatgen-param"
+            assert call_kwargs["json"]["model"] == "param-translate"
             assert call_kwargs["json"]["temperature"] == 0.1
             assert "You are a professional machine translation system." in call_kwargs["json"]["messages"][0]["content"]
             assert "Translate the following text from English to Hindi:" in call_kwargs["json"]["messages"][1]["content"]

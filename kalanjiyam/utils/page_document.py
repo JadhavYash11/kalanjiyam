@@ -306,11 +306,34 @@ def _new_block_id() -> str:
     return f"b{uuid.uuid4().hex[:8]}"
 
 
+# Known HTML/Kalanjiyam tags so literal angle-bracket text like "<Name of External Examiner>"
+# is not mistaken for markup during translation or plain-text extraction.
+HTML_TAG_PATTERN = (
+    r"<!--[\s\S]*?-->|"
+    r"</?(?:a|abbr|b|blockquote|body|br|caption|center|code|col|colgroup|dd|del|div|dl|dnt|dt|"
+    r"em|figcaption|figure|font|h[1-6]|head|hr|html|i|img|ins|kbd|li|mark|math|math-field|"
+    r"ol|p|pre|q|s|samp|small|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul)"
+    r"(?:\s*/?>|\s+[^>]*=[^>]*>)"
+)
+HTML_TAG_RE = re.compile(HTML_TAG_PATTERN, re.IGNORECASE)
+HTML_TAG_SPLIT_RE = re.compile(f"({HTML_TAG_PATTERN})", re.IGNORECASE)
+
+
+def escape_non_html_angles(text: str) -> str:
+    """Escape < and > outside real HTML tags so literal placeholders render visibly in HTML."""
+    if not text or ("<" not in text and ">" not in text):
+        return text
+    parts = HTML_TAG_SPLIT_RE.split(text)
+    for i in range(0, len(parts), 2):
+        parts[i] = parts[i].replace("<", "&lt;").replace(">", "&gt;")
+    return "".join(parts)
+
+
 def _strip_html_tags(text: str) -> str:
     if not text:
         return ""
     cleaned = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    cleaned = re.sub(r"<[^>]*>", "", cleaned)
+    cleaned = HTML_TAG_RE.sub("", cleaned)
     return html.unescape(cleaned)
 
 
@@ -632,7 +655,7 @@ def _block_replica_inner_html(block: Block, content_format: str = "plain") -> st
             return content
         return _plain_text_to_html_table(content)
     if content_format == "blocks":
-        return block.content.replace("\n", "<br>")
+        return escape_non_html_angles(block.content).replace("\n", "<br>")
     return html.escape(block.content).replace("\n", "<br>")
 
 
@@ -685,7 +708,7 @@ def _blocks_to_flow_html(blocks: list[Block], content_format: str = "plain") -> 
         if not block.content.strip() and block.type != "table":
             continue
         if content_format == "html":
-            parts.append(block.content)
+            parts.append(escape_non_html_angles(block.content))
             continue
         if block.type == "table" or "<table" in block.content.lower():
             inner = _block_replica_inner_html(block)
@@ -695,7 +718,7 @@ def _blocks_to_flow_html(blocks: list[Block], content_format: str = "plain") -> 
             )
             continue
         if content_format in ("blocks", "html") or "<img" in block.content.lower():
-            text = block.content.replace("\n", "<br>")
+            text = escape_non_html_angles(block.content).replace("\n", "<br>")
         else:
             text = html.escape(block.content).replace("\n", "<br>")
         tag = _BLOCK_TYPE_TO_HTML_TAG.get(block.type, "p")

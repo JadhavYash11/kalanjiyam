@@ -56,9 +56,36 @@ export function parseDocument(raw) {
   return data;
 }
 
+// Known HTML/Kalanjiyam tags so literal angle-bracket text like "<Name of External Examiner>"
+// is not stripped or parsed as markup.
+const HTML_TAG_PATTERN =
+  '<!--[\\s\\S]*?-->|' +
+  '</?(?:a|abbr|b|blockquote|body|br|caption|center|code|col|colgroup|dd|del|div|dl|dnt|dt|' +
+  'em|figcaption|figure|font|h[1-6]|head|hr|html|i|img|ins|kbd|li|mark|math|math-field|' +
+  'ol|p|pre|q|s|samp|small|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul)' +
+  '(?:\\s*/?>|\\s+[^>]*=[^>]*>)';
+const HTML_TAG_RE = new RegExp(HTML_TAG_PATTERN, 'gi');
+const HTML_TAG_SPLIT_RE = new RegExp(`(${HTML_TAG_PATTERN})`, 'gi');
+
+export function escapeNonHtmlAngles(text) {
+  if (!text || (!text.includes('<') && !text.includes('>'))) return text;
+  const parts = String(text).split(HTML_TAG_SPLIT_RE);
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = parts[i].replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  return parts.join('');
+}
+
 function stripHtml(html) {
   if (!html) return '';
-  return html.replace(/<[^>]*>/g, '');
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(HTML_TAG_RE, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
 }
 
 export function documentToPlainText(doc) {
@@ -217,7 +244,7 @@ export function documentToFlowHtml(doc) {
     if (SKIP_BLOCK_TYPES.has(block.type) && !isImageFigure) return;
     if (!content && block.type !== 'table') return;
     if (doc.content_format === 'html') {
-      parts.push(content);
+      parts.push(escapeNonHtmlAngles(content));
       return;
     }
     if (block.type === 'table' || /<table[\s>]/i.test(content) || isMarkdownTable(content)) {
@@ -229,7 +256,7 @@ export function documentToFlowHtml(doc) {
     const tag = BLOCK_TYPE_TO_TAG[block.type] ?? 'p';
     const wrappedContent = autoWrapMath(content);
     const text = isRichFormat || /<img[\s>]/i.test(wrappedContent)
-      ? wrappedContent.replace(/\n/g, '<br>')
+      ? escapeNonHtmlAngles(wrappedContent).replace(/\n/g, '<br>')
       : wrappedContent
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')

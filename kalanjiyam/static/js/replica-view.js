@@ -1,7 +1,12 @@
 /* Bbox-scaled replica canvas for page layout editing. */
 
 import { scaleBoxesToImage } from './osd-overlay.js';
-import { blockReplicaInnerHtml, normalizeUnicodeText, autoWrapMath } from './page-document.js';
+import {
+  blockReplicaInnerHtml,
+  normalizeUnicodeText,
+  autoWrapMath,
+  escapeNonHtmlAngles,
+} from './page-document.js';
 import renderMathInElement from 'katex/dist/contrib/auto-render.js';
 
 /* Inject styles for selection, move/resize, and toolbar custom tokens */
@@ -947,7 +952,9 @@ export class ReplicaView {
         
         // Render block content as HTML always to preserve bold/italic/headings formattings from user or OCR engine
         // Render raw LaTeX in edit/focused mode to prevent KaTeX HTML corruption, and compiled KaTeX in view mode.
-        el.innerHTML = (isSelected || isImageBlock) ? (block.content || '') : autoWrapMath(block.content || '');
+        el.innerHTML = escapeNonHtmlAngles(
+          (isSelected || isImageBlock) ? (block.content || '') : autoWrapMath(block.content || ''),
+        );
         el.addEventListener('input', () => {
           const originalBlock = this.document.blocks.find(b => b.id === block.id);
           if (originalBlock) {

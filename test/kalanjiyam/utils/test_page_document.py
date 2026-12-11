@@ -294,3 +294,32 @@ def test_to_html_flow_includes_image_figures_and_skips_decorative_chrome():
     assert ">5<" not in flow_html
     assert '<p data-block-id="fig1"><img class="max-w-full h-auto rounded-lg" src="/api/img/1.jpg"></p>' in flow_html
     assert '<p data-block-id="p1">Body text</p>' in flow_html
+
+
+def test_angle_bracket_placeholders_preserved_in_plain_text_and_html():
+    from kalanjiyam.utils.page_document import Block
+
+    doc = PageDocument(
+        page_width=1000,
+        page_height=1400,
+        pipeline="standard",
+        layout_html=None,
+        content_format="blocks",
+        blocks=[
+            Block(
+                id="b1",
+                type="paragraph",
+                bbox=[10, 10, 500, 50],
+                content='<img src="/static/sig.png"> Sign: <Name of External Examiner>',
+                reading_order=1,
+            )
+        ],
+    )
+
+    assert doc.to_plain_text() == "Sign: <Name of External Examiner>"
+    flow_html = doc.to_html(replica=False)
+    assert '<img src="/static/sig.png">' in flow_html
+    assert "Sign: &lt;Name of External Examiner&gt;" in flow_html
+    replica_html = doc.to_html(replica=True)
+    assert '<img src="/static/sig.png">' in replica_html
+    assert "Sign: &lt;Name of External Examiner&gt;" in replica_html

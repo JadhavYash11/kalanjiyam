@@ -2,6 +2,8 @@ import {
   isMarkdownTable,
   plainTextToHtmlTable,
   documentToFlowHtml,
+  documentToPlainText,
+  escapeNonHtmlAngles,
   fromOcrPayload,
   blocksFromFlowHtml,
 } from '@/page-document.js';
@@ -157,5 +159,35 @@ describe('Markdown Table Parsing and Rendering', () => {
     expect(blocks[0].type).toBe('figure');
     expect(blocks[0].content).toContain('/static/new.png');
     expect(blocks[1].type).toBe('paragraph');
+  });
+
+  test('documentToPlainText and documentToFlowHtml preserve angle-bracket placeholders', () => {
+    const doc = {
+      content_format: 'blocks',
+      blocks: [
+        {
+          id: 'b1',
+          type: 'paragraph',
+          content: '<img src="/static/sig.png"> Sign: <Name of External Examiner>',
+          reading_order: 1,
+        },
+      ],
+    };
+
+    expect(documentToPlainText(doc)).toBe('Sign: <Name of External Examiner>');
+    const flowHtml = documentToFlowHtml(doc);
+    expect(flowHtml).toContain('<img src="/static/sig.png">');
+    expect(flowHtml).toContain('Sign: &lt;Name of External Examiner&gt;');
+    expect(escapeNonHtmlAngles('<b>OK</b> <Name of External Examiner>')).toBe(
+      '<b>OK</b> &lt;Name of External Examiner&gt;',
+    );
+
+    const editor = createRichEditor('rich-editor', { content: flowHtml });
+    const roundTripped = blocksFromFlowHtml(getEditorContent(editor), doc.blocks);
+    editor.destroy();
+
+    expect(documentToPlainText({ content_format: 'blocks', blocks: roundTripped })).toBe(
+      'Sign: <Name of External Examiner>',
+    );
   });
 });

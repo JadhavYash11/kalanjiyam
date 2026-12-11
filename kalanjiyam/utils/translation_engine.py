@@ -587,7 +587,7 @@ class BharatGenTranslateEngine(TranslationEngine):
             "param",
             "param_lc",
         ):
-            target_model = "bharatgen-param"
+            target_model = "param-translate"
 
         payload = {
             "model": target_model,

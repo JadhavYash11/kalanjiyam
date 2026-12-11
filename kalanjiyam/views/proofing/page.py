@@ -35,7 +35,7 @@ from kalanjiyam.utils import project_utils
 from kalanjiyam.utils.assets import get_page_image_filepath
 from kalanjiyam.utils.diff import revision_diff
 from kalanjiyam.utils.ocr_persist import ocr_response_to_api_dict
-from kalanjiyam.utils.page_document import PageDocument, document_for_revision
+from kalanjiyam.utils.page_document import HTML_TAG_SPLIT_RE, PageDocument, document_for_revision
 from kalanjiyam.utils.quotas import (
     add_storage_usage_for_project,
     ensure_storage_quota_for_user,
@@ -2246,7 +2246,7 @@ def _translate_html_content(
     protected_html, dnt_map = protect_dnt_and_math(html)
 
     # Split by HTML tags
-    parts = re.split(r"(<[^>]+>)", protected_html)
+    parts = HTML_TAG_SPLIT_RE.split(protected_html)
     for i in range(len(parts)):
         # Even indices are text content, odd indices are tags
         if i % 2 == 0:
@@ -2375,7 +2375,7 @@ def _translate_blocks(
             blocks_parsed.append(None)
             continue
 
-        parts = re.split(r"(<[^>]+>)", content)
+        parts = HTML_TAG_SPLIT_RE.split(content)
         block_parts_structure = []
 
         for part_idx in range(len(parts)):

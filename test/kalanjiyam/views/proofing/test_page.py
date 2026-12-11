@@ -543,6 +543,54 @@ def test_api_page_versions(rama_client):
     assert isinstance(data["available_versions"], list)
 
 
+def test_translate_api_preserves_angle_bracket_placeholders(rama_client):
+    from unittest.mock import patch
+    from kalanjiyam.utils.translation_engine import TranslationResponse
+    from kalanjiyam.queries import get_session
+    import kalanjiyam.database as db
+
+    session = get_session()
+    session.query(db.Translation).delete()
+    session.query(db.Revision).filter(db.Revision.id > 1).delete()
+    session.commit()
+
+    with patch("kalanjiyam.views.proofing.page.translate_text") as mock_translate:
+        mock_translate.return_value = TranslationResponse(
+            translated_text="हस्ताक्षर: <बाहरी परीक्षक का नाम>",
+            source_language="en",
+            target_language="hi",
+            engine="indictrans3",
+        )
+
+        payload = {
+            "blocks": [
+                {
+                    "id": "b1",
+                    "type": "paragraph",
+                    "content": "Sign: <Name of External Examiner>",
+                }
+            ]
+        }
+        r = rama_client.post(
+            "/api/translate/test-project/1/?source_lang=en&target_lang=hi&engine=indictrans3",
+            json=payload,
+        )
+        assert r.status_code == 200
+        data = r.get_json()
+        assert data["blocks"][0]["content"] == "हस्ताक्षर: <बाहरी परीक्षक का नाम>"
+        mock_translate.assert_called_once_with(
+            "Sign: <Name of External Examiner>", "en", "hi", "indictrans3"
+        )
+
+        pv = (
+            session.query(db.PageVersion)
+            .filter_by(page_id=1, version_key="translation:indictrans3:en->hi")
+            .first()
+        )
+        assert pv is not None
+        assert pv.revisions[0].content == "हस्ताक्षर: <बाहरी परीक्षक का नाम>"
+
+
 
 
 

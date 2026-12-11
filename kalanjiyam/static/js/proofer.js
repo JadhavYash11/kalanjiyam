@@ -2360,7 +2360,7 @@ export default () => ({
         Translation (${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()})
         <span class="text-sm font-normal text-peacock-secondary">via ${this.getTranslationDisplayName(engine)}</span>
       </h4>
-      <div class="text-sm leading-relaxed whitespace-pre-wrap">${translation}</div>
+      <div class="text-sm leading-relaxed whitespace-pre-wrap">${escapeHtml(translation)}</div>
     `;
     
     console.log('Setting translation HTML:', translationHTML);
