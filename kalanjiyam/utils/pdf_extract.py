@@ -75,6 +75,34 @@ def _is_garbled_char(ch: str) -> bool:
     return False
 
 
+def _has_full_page_raster_image(page: fitz.Page, coverage_threshold: float = 0.65) -> bool:
+    """Return True if a non-tiny raster image covers most of the page area."""
+    try:
+        rect = page.rect
+        page_area = float(rect.width * rect.height)
+        if page_area <= 0:
+            return False
+        infos = page.get_image_info(xrefs=False)
+    except Exception:
+        return False
+
+    covered_area = 0.0
+    for info in infos:
+        w_px = info.get("width")
+        h_px = info.get("height")
+        if w_px is not None and h_px is not None and (w_px <= 10 or h_px <= 10):
+            continue
+        bbox = info.get("bbox")
+        if not bbox or len(bbox) != 4:
+            continue
+        clipped = fitz.Rect(bbox) & rect
+        if not clipped.is_empty:
+            covered_area += clipped.width * clipped.height
+            if covered_area / page_area >= coverage_threshold:
+                return True
+    return False
+
+
 def is_pdf_page_machine_readable(page: fitz.Page, min_chars: int = 5) -> bool:
     """Return True if a PDF page contains clean, extractable embedded text."""
     try:
@@ -93,7 +121,14 @@ def is_pdf_page_machine_readable(page: fitz.Page, min_chars: int = 5) -> bool:
     alnum_like = sum(
         1 for ch in non_ws if unicodedata.category(ch)[0] in ("L", "N")
     )
-    return alnum_like >= min(3, min_chars)
+    if alnum_like < min(3, min_chars):
+        return False
+
+    # Avoid treating full-page scans that only carry a watermark or page number as native text
+    if len(non_ws) < 40 and _has_full_page_raster_image(page):
+        return False
+
+    return True
 
 
 def estimate_body_font_size(doc: fitz.Document, max_sample_pages: int = 40) -> float:

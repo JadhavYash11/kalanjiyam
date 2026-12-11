@@ -262,3 +262,35 @@ def test_ocr_response_to_api_dict_stamps_provenance():
     assert block["source"]["model"] == "surya-rec/0.6.1"
     assert "ocr_at" in block["source"]
     assert "manually_edited" not in block  # fresh OCR is not edited
+
+
+def test_to_html_flow_includes_image_figures_and_skips_decorative_chrome():
+    from kalanjiyam.utils.page_document import Block
+
+    doc = PageDocument(
+        page_width=1000,
+        page_height=1400,
+        pipeline="pdf_extract",
+        layout_html="",
+        content_format="blocks",
+        blocks=[
+            Block(id="hdr", type="running-header", bbox=[0, 0, 100, 20], content="Header", reading_order=1),
+            Block(id="empty_fig", type="figure", bbox=[10, 30, 100, 80], content="[Diagram]", reading_order=2),
+            Block(
+                id="fig1",
+                type="figure",
+                bbox=[10, 100, 300, 400],
+                content='<img class="max-w-full h-auto rounded-lg" src="/api/img/1.jpg">',
+                reading_order=3,
+            ),
+            Block(id="p1", type="paragraph", bbox=[10, 420, 500, 500], content="Body text", reading_order=4),
+            Block(id="pg", type="page-number", bbox=[450, 1350, 500, 1380], content="5", reading_order=5),
+        ],
+    )
+
+    flow_html = doc.to_html(replica=False)
+    assert "Header" not in flow_html
+    assert "[Diagram]" not in flow_html
+    assert ">5<" not in flow_html
+    assert '<p data-block-id="fig1"><img class="max-w-full h-auto rounded-lg" src="/api/img/1.jpg"></p>' in flow_html
+    assert '<p data-block-id="p1">Body text</p>' in flow_html

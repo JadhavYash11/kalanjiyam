@@ -679,7 +679,8 @@ _BLOCK_TYPE_TO_HTML_TAG: dict[str, str] = {
 def _blocks_to_flow_html(blocks: list[Block], content_format: str = "plain") -> str:
     parts = []
     for block in sorted(blocks, key=lambda b: b.reading_order):
-        if block.type in DECORATIVE_BLOCK_TYPES:
+        is_image_figure = block.type == "figure" and "<img" in block.content.lower()
+        if block.type in DECORATIVE_BLOCK_TYPES and not is_image_figure:
             continue
         if not block.content.strip() and block.type != "table":
             continue

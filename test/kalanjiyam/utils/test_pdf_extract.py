@@ -108,6 +108,43 @@ def test_readability_rejects_garbled_text():
             assert is_pdf_page_machine_readable(d[0]) is False
 
 
+def test_readability_rejects_watermarked_full_page_scan():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "watermarked_scan.pdf")
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        im = Image.new("RGB", (400, 600), color="white")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        page.insert_image(fitz.Rect(20, 20, 575, 822), stream=buf.getvalue())
+        page.insert_text(fitz.Point(50, 830), "Scanned by CamScanner", fontsize=9)
+        doc.save(path)
+        doc.close()
+
+        with fitz.open(path) as d:
+            assert is_pdf_page_machine_readable(d[0]) is False
+            assert analyze_pdf_readability(d)["is_machine_readable"] is False
+
+
+def test_readability_rejects_tiled_watermarked_scan():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "tiled_scan.pdf")
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        im = Image.new("RGB", (400, 150), color="white")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        strip_bytes = buf.getvalue()
+        for y0 in (20, 215, 410, 605):
+            page.insert_image(fitz.Rect(20, y0, 575, y0 + 190), stream=strip_bytes)
+        page.insert_text(fitz.Point(50, 830), "Scanned by CamScanner", fontsize=9)
+        doc.save(path)
+        doc.close()
+
+        with fitz.open(path) as d:
+            assert is_pdf_page_machine_readable(d[0]) is False
+
+
 def test_extract_formatted_pdf_page_blocks_tables_figures():
     with tempfile.TemporaryDirectory() as tmp:
         pdf_path = str(Path(tmp) / "formatted.pdf")

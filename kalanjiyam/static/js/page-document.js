@@ -212,8 +212,9 @@ export function documentToFlowHtml(doc) {
   );
   const parts = [];
   blocks.forEach((block) => {
-    if (SKIP_BLOCK_TYPES.has(block.type)) return;
     const content = String(block.content || '').trim();
+    const isImageFigure = block.type === 'figure' && /<img[\s>]/i.test(content);
+    if (SKIP_BLOCK_TYPES.has(block.type) && !isImageFigure) return;
     if (!content && block.type !== 'table') return;
     if (doc.content_format === 'html') {
       parts.push(content);
@@ -253,9 +254,12 @@ function elementText(el) {
  * one. Word spans are dropped on edit — they no longer align with the text. */
 function inheritBlock(prev, content, type, order) {
   const edited = prev.manually_edited || normalizeUnicodeText(prev.content || '').trim() !== content;
+  const resolvedType = (prev.type === 'table' || (prev.type === 'figure' && /<img[\s>]/i.test(content)))
+    ? prev.type
+    : type;
   return {
     ...prev,
-    type: prev.type === 'table' ? 'table' : type,
+    type: resolvedType,
     reading_order: order,
     content,
     manually_edited: edited,
@@ -298,7 +302,11 @@ export function blocksFromFlowHtml(html, previousBlocks = [], format = 'blocks')
     const plainText = elementText(el);
     if (!plainText && !hasImage) return;
     const content = tag === 'img' ? el.outerHTML : el.innerHTML;
-    const type = (tag === 'h1' || tag === 'h2') ? 'heading' : tag === 'h3' ? 'subheading' : 'paragraph';
+    const type = (tag === 'h1' || tag === 'h2')
+      ? 'heading'
+      : tag === 'h3'
+        ? 'subheading'
+        : (hasImage && !plainText ? 'figure' : 'paragraph');
     parsed.push({ kind: type, content: content, blockId });
   });
   parsed.forEach((p) => {

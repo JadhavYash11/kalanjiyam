@@ -108,4 +108,54 @@ describe('Markdown Table Parsing and Rendering', () => {
 
     editor.destroy();
   });
+
+  test('documentToFlowHtml includes figure blocks with img tags and skips decorative chrome', () => {
+    const doc = {
+      content_format: 'blocks',
+      blocks: [
+        { id: 'hdr', type: 'running-header', content: 'Chapter 1', reading_order: 1 },
+        { id: 'empty-fig', type: 'figure', content: '[Figure]', reading_order: 2 },
+        {
+          id: 'fig1',
+          type: 'figure',
+          content: '<img class="max-w-full h-auto rounded-lg" src="/static/fig1.jpg">',
+          reading_order: 3,
+          bbox: [20, 40, 220, 180],
+        },
+        { id: 'p1', type: 'paragraph', content: 'Body text.', reading_order: 4 },
+        { id: 'pg', type: 'page-number', content: '12', reading_order: 5 },
+      ],
+    };
+
+    const flowHtml = documentToFlowHtml(doc);
+    expect(flowHtml).not.toContain('Chapter 1');
+    expect(flowHtml).not.toContain('[Figure]');
+    expect(flowHtml).not.toContain('>12<');
+    expect(flowHtml).toContain('<p data-block-id="fig1"><img class="max-w-full h-auto rounded-lg" src="/static/fig1.jpg"></p>');
+    expect(flowHtml).toContain('<p data-block-id="p1">Body text.</p>');
+
+    const editor = createRichEditor('rich-editor', { content: flowHtml });
+    const roundTripped = blocksFromFlowHtml(getEditorContent(editor), doc.blocks);
+    editor.destroy();
+
+    expect(roundTripped).toHaveLength(2);
+    expect(roundTripped[0].id).toBe('fig1');
+    expect(roundTripped[0].type).toBe('figure');
+    expect(roundTripped[0].bbox).toEqual([20, 40, 220, 180]);
+    expect(roundTripped[0].content).toContain('<img');
+    expect(roundTripped[0].content).toContain('/static/fig1.jpg');
+    expect(roundTripped[1].id).toBe('p1');
+    expect(roundTripped[1].type).toBe('paragraph');
+  });
+
+  test('blocksFromFlowHtml infers figure type for new image-only paragraphs', () => {
+    const blocks = blocksFromFlowHtml(
+      '<p><img src="/static/new.png"></p><p>Caption text</p>',
+      [],
+    );
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].type).toBe('figure');
+    expect(blocks[0].content).toContain('/static/new.png');
+    expect(blocks[1].type).toBe('paragraph');
+  });
 });
