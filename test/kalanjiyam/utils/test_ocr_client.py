@@ -673,5 +673,34 @@ def test_run_ocr_remote_chandra_infers_page_dimensions(flask_app, tmp_path):
         assert res.blocks[0]["bbox"] == [120, 360, 600, 720]
 
 
+def test_build_ocr_prompt_instructs_form_underlines_and_structure():
+    from kalanjiyam.utils.ocr_client import _build_ocr_prompt
+
+    for model_id in ("gemma-4", "chandra-ocr", "dots-ocr", "other-model"):
+        prompt = _build_ocr_prompt(model_id)
+        assert "underscores" in prompt.lower()
+        assert "____" in prompt
+        assert "checkboxes" in prompt.lower()
+
+
+def test_parse_chandra_html_preserves_inline_styles_and_hr_underlines():
+    from kalanjiyam.utils.ocr_client import _parse_chandra_html
+
+    html = (
+        '<div data-bbox="50 50 900 150" data-label="Text">'
+        '<p><b>Name:</b> <hr/> <i>Date:</i> <u>____</u></p>'
+        '</div>'
+    )
+    blocks, _, _ = _parse_chandra_html(html, 1000, 1000)
+    assert blocks is not None
+    assert len(blocks) == 1
+    content = blocks[0]["content"]
+    assert "<b>Name:</b>" in content
+    assert "________" in content
+    assert "<i>Date:</i>" in content
+    assert "<u>____</u>" in content
+    assert "<p>" not in content
+
+
 
 

@@ -446,9 +446,15 @@ def _parse_chandra_html(
                     caption_val = cap_tag.get_text().strip()
                 content = str(img_tag) if img_tag else el.get_text().strip()
             else:
-                for br in el.find_all(["br", "hr"]):
+                for br in el.find_all("br"):
                     br.replace_with("\n")
-                content = el.get_text().strip()
+                for hr in el.find_all("hr"):
+                    hr.replace_with("________")
+                _inline_tags = {"b", "strong", "i", "em", "u", "s", "sup", "sub"}
+                for child_tag in list(el.find_all(True)):
+                    if child_tag.name.lower() not in _inline_tags:
+                        child_tag.unwrap()
+                content = el.decode_contents().strip()
 
             block_id = f"b{i+1:03d}"
             block_entry = {
@@ -637,6 +643,59 @@ def _parse_vlm_json_blocks(
     return blocks, boxes, full_text
 
 
+_OCR_STRUCTURE_AND_FORMS_RULES = (
+    "Preserve the exact document structure, headings, paragraphs, tables, lists, indentation, and line breaks. "
+    "For forms, certificates, and applications: strictly preserve all blank fill-in lines, underlines, dotted/dashed lines, "
+    "and signature lines verbatim using underscores (e.g., '____' matching the visual length of the blank—never omit or collapse blank lines); "
+    "preserve field labels, colons, numbering, and checkboxes ('[ ]' or '[x]'). "
+    "Preserve inline text emphasis (<b>, <i>, <u>) where present."
+)
+
+
+def _build_ocr_prompt(model_id: str) -> str:
+    """Build the structure- and form-preserving OCR prompt for a vision LLM."""
+    if model_id in ("gemma-4", "llm-gemma"):
+        return (
+            "Perform optical character recognition (OCR) on this image. Detect all text blocks, tables, and visual elements (figures/pictures/images). "
+            f"Extract all text verbatim. {_OCR_STRUCTURE_AND_FORMS_RULES} "
+            "Output as a JSON array of objects with keys: \"type\" (paragraph, heading, table, or figure), "
+            "\"bbox\" ([ymin, xmin, ymax, xmax] in 0-1000 normalized scale), and \"text\" (leave empty for figures/images). "
+            "Output ONLY valid JSON without any markdown formatting or commentary."
+        )
+    if model_id in ("chandra", "chandra-ocr"):
+        return (
+            "OCR this image to HTML, arranged as layout blocks. "
+            "Each layout block should be an element with a data-bbox attribute representing the bounding box of the block "
+            "in x0 y0 x1 y1 format normalized to 0-1000. "
+            "The data-label attribute is the label for the block (e.g. Header, Paragraph, Table, Figure, Caption, Footnote). "
+            "For visual elements (figures/pictures/images/diagrams), use data-label=\"Figure\". "
+            f"{_OCR_STRUCTURE_AND_FORMS_RULES} "
+            "Represent fill-in blanks and signature lines with underscores (____) rather than omitting them or using <hr>. "
+            "Output ONLY the HTML layout blocks."
+        )
+    if model_id == "dots-ocr":
+        return (
+            "Please output the layout information from the PDF image, including each layout element's bbox, its category, and the corresponding text content within the bbox. \n"
+            "1. Bbox format: [x1, y1, x2, y2] \n"
+            "2. Layout Categories: The possible categories are ['Caption', 'Footnote', 'Formula', 'List-item', 'Page-footer', 'Page-header', 'Picture', 'Section-header', 'Table', 'Text', 'Title']. \n"
+            "3. Text Extraction & Formatting Rules: \n"
+            "- Picture: For the 'Picture' category, the text field should be omitted. \n"
+            "- Formula: Format its text as LaTeX. \n"
+            "- Table: Format its text as HTML. \n"
+            "- All Others (Text, Title, etc.): Format their text as Markdown. \n"
+            "4. Constraints: \n"
+            "- The output text must be the original text from the image, with no translation. \n"
+            "- Preserve all form fill-in blanks, underlines, dotted/dashed lines, and signature lines verbatim as underscores (____), as well as checkboxes ([ ] / [x]) and layout structure. \n"
+            "- All layout elements must be sorted according to human reading order. \n"
+            "5. Final Output: The entire output must be a single JSON object."
+        )
+    return (
+        "Perform optical character recognition (OCR) on this image. "
+        f"Extract all text verbatim. {_OCR_STRUCTURE_AND_FORMS_RULES} "
+        "Output ONLY the extracted text. Do not add explanations, conversational comments, or formatting notes."
+    )
+
+
 def _run_ocr_chat_completions(
     clean_base: str,
     headers: dict,
@@ -676,44 +735,7 @@ def _run_ocr_chat_completions(
     else:
         model_id = engine_name.replace("_", "-")
 
-    if model_id in ("gemma-4", "llm-gemma"):
-        ocr_prompt = (
-            "Perform optical character recognition (OCR) on this image. Detect all text blocks, tables, and visual elements (figures/pictures/images). "
-            "Extract all text verbatim preserving original layout, headings, and line breaks. "
-            "Output as a JSON array of objects with keys: \"type\" (paragraph, heading, table, or figure), "
-            "\"bbox\" ([ymin, xmin, ymax, xmax] in 0-1000 normalized scale), and \"text\" (leave empty for figures/images). "
-            "Output ONLY valid JSON without any markdown formatting or commentary."
-        )
-    elif model_id in ("chandra", "chandra-ocr"):
-        ocr_prompt = (
-            "OCR this image to HTML, arranged as layout blocks. "
-            "Each layout block should be an element with a data-bbox attribute representing the bounding box of the block "
-            "in x0 y0 x1 y1 format normalized to 0-1000. "
-            "The data-label attribute is the label for the block (e.g. Header, Paragraph, Table, Figure, Caption, Footnote). "
-            "For visual elements (figures/pictures/images/diagrams), use data-label=\"Figure\". "
-            "Output ONLY the HTML layout blocks."
-        )
-    elif model_id == "dots-ocr":
-        ocr_prompt = (
-            "Please output the layout information from the PDF image, including each layout element's bbox, its category, and the corresponding text content within the bbox. \n"
-            "1. Bbox format: [x1, y1, x2, y2] \n"
-            "2. Layout Categories: The possible categories are ['Caption', 'Footnote', 'Formula', 'List-item', 'Page-footer', 'Page-header', 'Picture', 'Section-header', 'Table', 'Text', 'Title']. \n"
-            "3. Text Extraction & Formatting Rules: \n"
-            "- Picture: For the 'Picture' category, the text field should be omitted. \n"
-            "- Formula: Format its text as LaTeX. \n"
-            "- Table: Format its text as HTML. \n"
-            "- All Others (Text, Title, etc.): Format their text as Markdown. \n"
-            "4. Constraints: \n"
-            "- The output text must be the original text from the image, with no translation. \n"
-            "- All layout elements must be sorted according to human reading order. \n"
-            "5. Final Output: The entire output must be a single JSON object."
-        )
-    else:
-        ocr_prompt = (
-            "Perform optical character recognition (OCR) on this image. "
-            "Extract all text verbatim, preserving original layout, headings, and line breaks. "
-            "Output ONLY the extracted text. Do not add explanations, conversational comments, or formatting notes."
-        )
+    ocr_prompt = _build_ocr_prompt(model_id)
 
     chat_url = f"{clean_base}/v1/chat/completions"
     chat_headers = dict(headers)
@@ -754,13 +776,7 @@ def _run_ocr_chat_completions(
                 detail,
             )
             chat_payload["model"] = "gemma-4"
-            gemma_prompt = (
-                "Perform optical character recognition (OCR) on this image. Detect all text blocks, tables, and visual elements (figures/pictures/images). "
-                "Extract all text verbatim preserving original layout, headings, and line breaks. "
-                "Output as a JSON array of objects with keys: \"type\" (paragraph, heading, table, or figure), "
-                "\"bbox\" ([ymin, xmin, ymax, xmax] in 0-1000 normalized scale), and \"text\" (leave empty for figures/images). "
-                "Output ONLY valid JSON without any markdown formatting or commentary."
-            )
+            gemma_prompt = _build_ocr_prompt("gemma-4")
             chat_payload["messages"][0]["content"] = [
                 {"type": "image_url", "image_url": {"url": data_url}},
                 {"type": "text", "text": gemma_prompt},
