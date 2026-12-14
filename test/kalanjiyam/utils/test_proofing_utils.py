@@ -341,3 +341,102 @@ def test_documents_to_pdf__resolves_overlapping_bboxes_and_preserves_columns(mon
     # Unpositioned block placed below BottomAnchorText without overlapping it
     assert text_boxes["AddedUnpositionedText"][1] >= text_boxes["BottomAnchorText"][3]
 
+
+def test_documents_to_pdf__preserves_bold_italic_underline_newlines_and_indic_bold(monkeypatch):
+    import os
+    from unittest.mock import MagicMock
+    import fitz
+    from kalanjiyam.utils.page_document import Block, PageDocument
+
+    project = MagicMock()
+    project.slug = "styled-pdf-test"
+
+    page = MagicMock()
+    page.slug = "1"
+    page.page_width = 595
+    page.page_height = 842
+
+    rev = MagicMock()
+    rev.content = "Styled content"
+    blocks = [
+        Block(
+            id="b1",
+            type="paragraph",
+            bbox=[40, 40, 550, 120],
+            content="Plain <b>BoldWord</b> <strong>StrongWord</strong> <i>ItalicWord</i> <u>UnderWord</u>",
+            reading_order=1,
+        ),
+        Block(
+            id="b2",
+            type="paragraph",
+            bbox=[40, 130, 550, 210],
+            content='<span style="font-weight: bold;">SpanBold</span>\nSecondLine <Name>',
+            reading_order=2,
+        ),
+        Block(
+            id="b3",
+            type="paragraph",
+            bbox=[40, 220, 550, 300],
+            content="सामान्य <b>हिन्दीबोल्ड</b>",
+            reading_order=3,
+        ),
+    ]
+    doc_obj = PageDocument(
+        page_width=595,
+        page_height=842,
+        content_format="blocks",
+        pipeline="test",
+        layout_html=None,
+        blocks=blocks,
+    )
+    page.revisions = [rev]
+
+    monkeypatch.setattr(
+        "kalanjiyam.utils.document_storage.load_revision_document",
+        lambda r: {"blocks": [b.to_dict() for b in blocks]},
+    )
+    monkeypatch.setattr(
+        "kalanjiyam.utils.page_document.document_for_revision",
+        lambda r, p: doc_obj,
+    )
+
+    pdf_bytes = pu.documents_to_pdf(project, [page])
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    assert len(doc) == 1
+
+    spans = []
+    for blk in doc[0].get_text("dict")["blocks"]:
+        if blk.get("type") != 0:
+            continue
+        for line in blk.get("lines", []):
+            spans.extend(line.get("spans", []))
+
+    drawings = doc[0].get_drawings()
+    full_text = doc[0].get_text()
+    doc.close()
+
+    def _span_for(token):
+        return next(s for s in spans if token in (s.get("text") or ""))
+
+    # Bold and italic flags preserved on Latin text (bit 4 = 16 bold, bit 1 = 2 italic)
+    assert _span_for("BoldWord")["flags"] & 16
+    assert _span_for("StrongWord")["flags"] & 16
+    assert _span_for("SpanBold")["flags"] & 16
+    assert _span_for("ItalicWord")["flags"] & 2
+    assert not (_span_for("Plain")["flags"] & 16)
+
+    # Underline produced a vector line drawing
+    assert len(drawings) >= 1
+
+    # Newlines preserved and angle-bracket placeholders not stripped as HTML tags
+    assert _span_for("SecondLine")["bbox"][1] >= _span_for("SpanBold")["bbox"][1] + 10
+    assert "<Name>" in full_text
+
+    # Indic bold uses Bold font when NotoSansDevanagari-Bold is installed
+    if os.path.isfile("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"):
+        deva_bold_spans = [
+            s for s in spans if "NotoSansDevanagari-Bold" in (s.get("font") or "")
+        ]
+        assert deva_bold_spans
+        assert all(s["flags"] & 16 for s in deva_bold_spans)
+

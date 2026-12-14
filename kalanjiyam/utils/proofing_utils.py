@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+from typing import Any
 import zipfile
 
 from bs4 import BeautifulSoup, NavigableString
@@ -1094,8 +1095,135 @@ def _crop_figure_image(img_path, bbox) -> bytes | None:
         return None
 
 
-def _insert_styled_text(pdf_page, rect, html_content, fontname, fontsize):
-    """Insert text into a textbox preserving bold/italic if insert_htmlbox is available."""
+_NOTO_FONT_DIR = "/usr/share/fonts/truetype/noto"
+
+_PDF_SCRIPT_FONTS: tuple[tuple[str, str, str, str], ...] = (
+    ("deva", r"[\u0900-\u097f][\u0900-\u097f\u200c\u200d]*", "NotoSansDevanagari-Regular.ttf", "NotoSansDevanagari-Bold.ttf"),
+    ("beng", r"[\u0980-\u09ff][\u0980-\u09ff\u200c\u200d]*", "NotoSansBengali-Regular.ttf", "NotoSansBengali-Bold.ttf"),
+    ("guru", r"[\u0a00-\u0a7f][\u0a00-\u0a7f\u200c\u200d]*", "NotoSansGurmukhi-Regular.ttf", "NotoSansGurmukhi-Bold.ttf"),
+    ("gujr", r"[\u0a80-\u0aff][\u0a80-\u0aff\u200c\u200d]*", "NotoSansGujarati-Regular.ttf", "NotoSansGujarati-Bold.ttf"),
+    ("orya", r"[\u0b00-\u0b7f][\u0b00-\u0b7f\u200c\u200d]*", "NotoSansOriya-Regular.ttf", "NotoSansOriya-Bold.ttf"),
+    ("taml", r"[\u0b80-\u0bff][\u0b80-\u0bff\u200c\u200d]*", "NotoSansTamil-Regular.ttf", "NotoSansTamil-Bold.ttf"),
+    ("telu", r"[\u0c00-\u0c7f][\u0c00-\u0c7f\u200c\u200d]*", "NotoSansTelugu-Regular.ttf", "NotoSansTelugu-Bold.ttf"),
+    ("knda", r"[\u0c80-\u0cff][\u0c80-\u0cff\u200c\u200d]*", "NotoSansKannada-Regular.ttf", "NotoSansKannada-Bold.ttf"),
+    ("mlym", r"[\u0d00-\u0d7f][\u0d00-\u0d7f\u200c\u200d]*", "NotoSansMalayalam-Regular.ttf", "NotoSansMalayalam-Bold.ttf"),
+    ("arab", r"[\u0600-\u06ff][\u0600-\u06ff\u200c\u200d]*", "NotoSansArabic-Regular.ttf", "NotoSansArabic-Bold.ttf"),
+)
+
+_PDF_SCRIPT_WRAP_RE = re.compile(
+    "|".join(f"(?P<{key}>{pattern})" for key, pattern, _, _ in _PDF_SCRIPT_FONTS)
+)
+
+
+def _build_pdf_font_resources() -> tuple[Any | None, str, set[str], bool]:
+    """Build a fitz.Archive and @font-face CSS for Latin and Indic bold/italic fonts."""
+    import os
+    import fitz
+
+    if not os.path.isdir(_NOTO_FONT_DIR):
+        return None, "", set(), False
+
+    css_rules: list[str] = []
+    available_scripts: set[str] = set()
+    has_latin = False
+
+    def _font_exists(filename: str) -> bool:
+        return os.path.isfile(os.path.join(_NOTO_FONT_DIR, filename))
+
+    latin_reg = "NotoSans-Regular.ttf" if _font_exists("NotoSans-Regular.ttf") else None
+    latin_bold = "NotoSans-Bold.ttf" if _font_exists("NotoSans-Bold.ttf") else latin_reg
+    latin_ital = "NotoSans-Italic.ttf" if _font_exists("NotoSans-Italic.ttf") else latin_reg
+    latin_bi = "NotoSans-BoldItalic.ttf" if _font_exists("NotoSans-BoldItalic.ttf") else latin_bold
+    if latin_reg:
+        has_latin = True
+        css_rules.extend([
+            f'@font-face {{ font-family: "KalanjiyamLatin"; src: url("{latin_reg}"); font-weight: normal; font-style: normal; }}',
+            f'@font-face {{ font-family: "KalanjiyamLatin"; src: url("{latin_bold}"); font-weight: bold; font-style: normal; }}',
+            f'@font-face {{ font-family: "KalanjiyamLatin"; src: url("{latin_ital}"); font-weight: normal; font-style: italic; }}',
+            f'@font-face {{ font-family: "KalanjiyamLatin"; src: url("{latin_bi}"); font-weight: bold; font-style: italic; }}',
+        ])
+
+    for key, _, reg_file, bold_file in _PDF_SCRIPT_FONTS:
+        if not _font_exists(reg_file):
+            continue
+        bold_src = bold_file if _font_exists(bold_file) else reg_file
+        fam = f"KalanjiyamScript_{key}"
+        available_scripts.add(key)
+        css_rules.extend([
+            f'@font-face {{ font-family: "{fam}"; src: url("{reg_file}"); font-weight: normal; font-style: normal; }}',
+            f'@font-face {{ font-family: "{fam}"; src: url("{bold_src}"); font-weight: bold; font-style: normal; }}',
+            f'@font-face {{ font-family: "{fam}"; src: url("{reg_file}"); font-weight: normal; font-style: italic; }}',
+            f'@font-face {{ font-family: "{fam}"; src: url("{bold_src}"); font-weight: bold; font-style: italic; }}',
+            f'.script-{key} {{ font-family: "{fam}", sans-serif; }}',
+        ])
+
+    if not css_rules:
+        return None, "", set(), False
+
+    return fitz.Archive(_NOTO_FONT_DIR), "\n".join(css_rules), available_scripts, has_latin
+
+
+def _prepare_html_for_pdf(html_content: str, available_scripts: set[str] | None = None) -> str:
+    """Normalize block HTML/text for insert_htmlbox while preserving formatting and scripts."""
+    from kalanjiyam.utils.page_document import HTML_TAG_SPLIT_RE, escape_non_html_angles
+
+    prepared = escape_non_html_angles(str(html_content))
+    parts = HTML_TAG_SPLIT_RE.split(prepared)
+
+    structural_depth = 0
+    structural_open = re.compile(r"^<\s*(table|thead|tbody|tfoot|tr|ul|ol)\b", re.IGNORECASE)
+    structural_close = re.compile(r"^<\s*/\s*(table|thead|tbody|tfoot|tr|ul|ol)\b", re.IGNORECASE)
+    block_boundary_re = re.compile(r"^<\s*/?\s*(?:p|div|h[1-6]|li|br|tr|table)\b", re.IGNORECASE)
+
+    out: list[str] = []
+    for idx, part in enumerate(parts):
+        if not part:
+            continue
+        if idx % 2 == 1:
+            if structural_open.match(part):
+                structural_depth += 1
+            elif structural_close.match(part) and structural_depth > 0:
+                structural_depth -= 1
+            out.append(part)
+            continue
+
+        segment = part
+        if structural_depth == 0 and "\n" in segment:
+            prev_tag = parts[idx - 1] if idx > 0 else ""
+            next_tag = parts[idx + 1] if idx + 1 < len(parts) else ""
+            if not segment.strip():
+                if not (block_boundary_re.match(prev_tag) or block_boundary_re.match(next_tag)):
+                    segment = segment.replace("\n", "<br>")
+            else:
+                segment = segment.replace("\n", "<br>")
+
+        if available_scripts and _PDF_SCRIPT_WRAP_RE.search(segment):
+            def _wrap_script(match: re.Match[str]) -> str:
+                key = match.lastgroup
+                if key and key in available_scripts:
+                    return f'<span class="script-{key}">{match.group(0)}</span>'
+                return match.group(0)
+
+            segment = _PDF_SCRIPT_WRAP_RE.sub(_wrap_script, segment)
+
+        out.append(segment)
+
+    return "".join(out)
+
+
+def _insert_styled_text(
+    pdf_page,
+    rect,
+    html_content,
+    fontname,
+    fontsize,
+    *,
+    font_archive=None,
+    font_css: str = "",
+    available_scripts: set[str] | None = None,
+    has_latin_face: bool = False,
+):
+    """Insert text into a textbox preserving bold/italic/underline/alignment/scripts."""
     if not rect or rect.is_empty or rect.is_infinite or not rect.is_valid:
         return
     if rect.width <= 0 or rect.height <= 0:
@@ -1106,9 +1234,11 @@ def _insert_styled_text(pdf_page, rect, html_content, fontname, fontsize):
     from bs4 import BeautifulSoup
     if hasattr(pdf_page, "insert_htmlbox"):
         try:
+            body_family = '"KalanjiyamLatin", sans-serif' if has_latin_face else f'"{fontname}", sans-serif'
             css = f"""
+            {font_css}
             body {{
-                font-family: "{fontname}", sans-serif;
+                font-family: {body_family};
                 font-size: {fontsize}pt;
                 line-height: 1.3;
                 margin: 0;
@@ -1117,11 +1247,27 @@ def _insert_styled_text(pdf_page, rect, html_content, fontname, fontsize):
             h1 {{ font-size: 1.4em; font-weight: bold; margin: 0; }}
             h2 {{ font-size: 1.2em; font-weight: bold; margin: 0; }}
             h3 {{ font-size: 1.1em; font-weight: bold; margin: 0; }}
-            p {{ margin: 0; }}
+            h4, h5, h6 {{ font-weight: bold; margin: 0; }}
+            p, div {{ margin: 0; }}
             b, strong {{ font-weight: bold; }}
             i, em {{ font-style: italic; }}
+            u {{ text-decoration: underline; }}
+            s, strike, del {{ text-decoration: line-through; }}
+            sub {{ font-size: 0.75em; vertical-align: sub; }}
+            sup {{ font-size: 0.75em; vertical-align: super; }}
+            [align="center"] {{ text-align: center; }}
+            [align="right"] {{ text-align: right; }}
+            [align="left"] {{ text-align: left; }}
+            [align="justify"] {{ text-align: justify; }}
+            table {{ border-collapse: collapse; width: 100%; }}
+            th, td {{ border: 0.5pt solid #cbd5e1; padding: 2pt 4pt; text-align: left; vertical-align: top; }}
+            th {{ font-weight: bold; background-color: #f8fafc; }}
             """
-            pdf_page.insert_htmlbox(rect, html_content, css=css)
+            prepared_html = _prepare_html_for_pdf(str(html_content), available_scripts=available_scripts)
+            kwargs = {"css": css}
+            if font_archive is not None:
+                kwargs["archive"] = font_archive
+            pdf_page.insert_htmlbox(rect, prepared_html, **kwargs)
             return
         except Exception:
             pass
@@ -1195,7 +1341,11 @@ def documents_to_pdf(project, pages) -> bytes:
     """Download pages compiled into a single PDF document in replica layout."""
     import fitz
     from kalanjiyam.utils.assets import get_page_image_filepath
-    from kalanjiyam.utils.page_document import document_for_revision, resolve_vertical_overlaps
+    from kalanjiyam.utils.page_document import (
+        _block_replica_inner_html,
+        document_for_revision,
+        resolve_vertical_overlaps,
+    )
     import os
     import re
     import glob
@@ -1203,6 +1353,7 @@ def documents_to_pdf(project, pages) -> bytes:
     from bs4 import BeautifulSoup
 
     doc = fitz.open()
+    font_archive, font_css, available_scripts, has_latin_face = _build_pdf_font_resources()
 
     def _has_devanagari(text: str) -> bool:
         return bool(re.search(r"[\u0900-\u097f]", text))
@@ -1268,6 +1419,19 @@ def documents_to_pdf(project, pages) -> bytes:
                 return "general_fallback"
             return "helv"
 
+        def _draw_styled(target_rect, html_text, font_key, pt_size):
+            _insert_styled_text(
+                pdf_page,
+                target_rect,
+                html_text,
+                font_key,
+                pt_size,
+                font_archive=font_archive,
+                font_css=font_css,
+                available_scripts=available_scripts,
+                has_latin_face=has_latin_face,
+            )
+
         # Render document content (text blocks, figures, tables) at coordinates
         revisions = getattr(page, "revisions", None)
         if revisions:
@@ -1289,7 +1453,7 @@ def documents_to_pdf(project, pages) -> bytes:
                     if flow_html.strip():
                         margin_rect = pdf_page.rect + (36, 36, -36, -36)
                         active_font = _get_font_for_text(flow_html)
-                        _insert_styled_text(pdf_page, margin_rect, flow_html, active_font, 10)
+                        _draw_styled(margin_rect, flow_html, active_font, 10)
                     continue
 
                 # Determine if we have a scanned image to extract figures from
@@ -1392,9 +1556,11 @@ def documents_to_pdf(project, pages) -> bytes:
 
                         text = (block.content or "").strip()
                         if text:
+                            if "<table" not in text.lower():
+                                text = _block_replica_inner_html(block, content_format=doc_obj.content_format)
                             active_font = _get_font_for_text(text)
                             table_rect = rect + (4, 4, -4, -4) if (rect.width > 8 and rect.height > 8) else rect
-                            _insert_styled_text(pdf_page, table_rect, text, active_font, 8)
+                            _draw_styled(table_rect, text, active_font, 8)
                     else:
                         text = (block.content or "").strip()
                         if not text:
@@ -1413,14 +1579,14 @@ def documents_to_pdf(project, pages) -> bytes:
                             block_fontsize = 8
 
                         # Insert the text block preserving styles
-                        _insert_styled_text(pdf_page, rect, text, active_font, block_fontsize)
+                        _draw_styled(rect, text, active_font, block_fontsize)
             else:
                 # Fallback: if there's no structured document model, draw raw content
                 text = getattr(rev, "content", "") or ""
                 if text.strip():
                     margin_rect = pdf_page.rect + (36, 36, -36, -36)
                     active_font = _get_font_for_text(text)
-                    _insert_styled_text(pdf_page, margin_rect, text, active_font, 12)
+                    _draw_styled(margin_rect, text, active_font, 12)
 
     if len(doc) == 0:
         doc.new_page(width=595, height=842)
