@@ -326,8 +326,9 @@ class TestBharatGenTranslateEngine:
             call_kwargs = mock_client.post.call_args[1]
             assert call_kwargs["headers"]["Authorization"] == "Bearer test-token"
             assert call_kwargs["json"]["model"] == "param-translate"
-            assert call_kwargs["json"]["temperature"] == 0.1
-            assert "You are a professional machine translation system." in call_kwargs["json"]["messages"][0]["content"]
+            assert call_kwargs["json"]["temperature"] == 0.0
+            assert "literal machine translation engine" in call_kwargs["json"]["messages"][0]["content"]
+            assert "Do NOT complete, continue" in call_kwargs["json"]["messages"][0]["content"]
             assert "Translate the following text from English to Hindi:" in call_kwargs["json"]["messages"][1]["content"]
 
     @patch('httpx.Client')
@@ -759,6 +760,8 @@ class TestLlmGemmaTranslateEngine:
             assert call_kwargs["headers"]["X-API-Key"] == "test-secret"
             assert call_kwargs["headers"]["Content-Type"] == "application/json"
             assert call_kwargs["json"]["model"] == "gemma-4"
+            assert call_kwargs["json"]["temperature"] == 0.0
+            assert "Do NOT complete, continue" in call_kwargs["json"]["messages"][0]["content"]
             assert "Translate the following text from Hindi to English" in call_kwargs["json"]["messages"][0]["content"]
             assert "नमस्ते दुनिया" in call_kwargs["json"]["messages"][0]["content"]
 
@@ -944,3 +947,12 @@ class TestMixedLanguageTranslationHelpers:
             "1. District (District): Dhule P.S. (Police Station): Dhule Taluka Year (Year): 2026"
         )
         assert len(mock_engine.calls) == 2
+
+    def test_sentence_split_does_not_break_abbreviations(self):
+        from kalanjiyam.utils.translation_engine import SENTENCE_SPLIT_REGEX
+
+        sub_line = "Sub. : Request to be referee for the PhD thesis."
+        assert SENTENCE_SPLIT_REGEX.split(sub_line) == [sub_line]
+
+        hon_line = "An honorarium of <Amount Rs. 12500/- (for referee)> will be paid."
+        assert SENTENCE_SPLIT_REGEX.split(hon_line) == [hon_line]

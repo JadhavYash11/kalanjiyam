@@ -458,6 +458,19 @@ def clean_translation_preambles(text: str, target_name: str = "") -> str:
     return "\n".join(result).strip()
 
 
+def _build_llm_translation_instructions(source_name: str, target_name: str) -> str:
+    """Shared strict translation rules to prevent LLM autocompletion and omissions."""
+    return (
+        f"You are a literal machine translation engine. Translate ONLY the provided text from {source_name} to {target_name}. "
+        f"If the input contains mixed languages (including text already in {target_name}), keep the existing {target_name} text as-is and translate all {source_name} (and any other non-{target_name}) portions into {target_name} so the entire output is in {target_name}. "
+        f"Do NOT complete, continue, reply to, or fill in incomplete lines, salutations, signatures, or blank placeholders (such as '____', '[...]', or '<...>'). "
+        f"Do NOT omit, skip, summarize, or drop any words, clauses, or details. "
+        f"Do NOT repeat or append the original {source_name} text after its {target_name} translation; translate ALL-CAPS headings and labels into {target_name} as well. "
+        f"Preserve all line breaks, formatting, underscores (____), angle brackets (<...>), square brackets ([...]), special tags, and segment markers ([[SEG_i]]...[[/SEG_i]]) exactly while translating only the words inside them. "
+        f"Output ONLY the direct translated text with no introduction, notes, explanations, preambles, or labels."
+    )
+
+
 class BharatGenTranslateEngine(TranslationEngine):
     """Translation engine using BharatGen chat completions API."""
 
@@ -566,13 +579,7 @@ class BharatGenTranslateEngine(TranslationEngine):
         source_name = language_map.get(source_lang, language_map.get(base_src, source_lang.capitalize()))
         target_name = language_map.get(target_lang, language_map.get(base_tgt, target_lang.capitalize()))
 
-        system_content = (
-            f"You are a professional machine translation system. Your sole task is to accurately translate text from {source_name} to {target_name}. "
-            f"If the input contains mixed languages (including text already in {target_name}), keep the existing {target_name} text as-is and translate all {source_name} (and any other non-{target_name}) portions into {target_name} so the entire output is in {target_name}. "
-            f"Output ONLY the direct translated text. "
-            f"Do NOT write any introduction, notes, explanations, preambles, or labels (e.g. do NOT output 'Here is the translation', 'Translation:', 'In {target_name}:', '{target_name}:', 'Translated to {target_name}:'). "
-            f"Preserve all line breaks, formatting, and special tags exactly."
-        )
+        system_content = _build_llm_translation_instructions(source_name, target_name)
 
         user_content = f"Translate the following text from {source_name} to {target_name}:\n\n{text}"
         if kwargs.get("glossary"):
@@ -591,7 +598,7 @@ class BharatGenTranslateEngine(TranslationEngine):
 
         payload = {
             "model": target_model,
-            "temperature": kwargs.get("temperature", 0.1),
+            "temperature": kwargs.get("temperature", 0.0),
             "messages": [
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": user_content},
@@ -815,11 +822,8 @@ class LlmGemmaTranslateEngine(TranslationEngine):
             else ""
         )
         prompt = (
-            f"You are a professional machine translation system. "
-            f"Translate the following text from {source_name} to {target_name}.{glossary_part}\n"
-            f"If the input contains mixed languages (including text already in {target_name}), keep the existing {target_name} text as-is and translate all {source_name} (and any other non-{target_name}) portions into {target_name} so the entire output is in {target_name}.\n"
-            f"Maintain the original formatting, line breaks, and structure.\n"
-            f"Output ONLY the direct translated text. Do not add any explanations, notes, labels, or preamble.\n\n"
+            f"{_build_llm_translation_instructions(source_name, target_name)}\n"
+            f"Translate the following text from {source_name} to {target_name}.{glossary_part}\n\n"
             f"Text to translate:\n{text}"
         )
 
@@ -833,7 +837,7 @@ class LlmGemmaTranslateEngine(TranslationEngine):
             chat_payload = {
                 "model": self.model_name,
                 "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.1,
+                "temperature": 0.0,
             }
             last_err = None
             for attempt in range(1, 4):
@@ -1194,7 +1198,8 @@ class TranslationEngineFactory:
 
 
 SENTENCE_SPLIT_REGEX = re.compile(
-    r"((?<!\bMs\.)(?<!\bMr\.)(?<!\bDr\.)(?<!\bProf\.)(?<!\bSr\.)(?<!\bJr\.)(?<!\bNo\.)(?<!\bSt\.)(?<!\b[A-Za-z]\.)(?<!\b\d\.)(?<!क्र\.)(?<!मी\.)(?<!ता\.)(?<!जि\.)(?<=[.!?।॥])\s+|\n+)"
+    r"((?<!\bMs\.)(?<!\bMrs\.)(?<!\bMr\.)(?<!\bDr\.)(?<!\bProf\.)(?<!\bSr\.)(?<!\bJr\.)(?<!\bNo\.)(?<!\bSt\.)(?<!\bSub\.)(?<!\bRs\.)(?<!\bRef\.)(?<!\bDept\.)(?<!\bGovt\.)(?<!\bFig\.)(?<!\bApprox\.)(?<!\betc\.)(?<!\b[A-Za-z]\.)(?<!\b\d\.)(?<!क्र\.)(?<!मी\.)(?<!ता\.)(?<!जि\.)(?<=[.!?।॥])\s+|\n+)",
+    re.IGNORECASE,
 )
 
 

@@ -2225,12 +2225,90 @@ def _clean_translation_output(text: str) -> str:
     from kalanjiyam.utils.translation_engine import clean_translation_preambles
 
     cleaned = clean_translation_preambles(text)
+    # Strip any stray segment markers before normalizing whitespace
+    cleaned = re.sub(r"\[\[/?SEG_\d+\]\]", "", cleaned)
     # Remove any stray &nbsp; or &nbsp;; or & nbsp;; or \xa0 resulting from translation
     cleaned = re.sub(r"&\s*nbsp\s*;*", " ", cleaned)
     cleaned = cleaned.replace("\xa0", " ")
     # Normalize multiple consecutive spaces to a single space
     cleaned = re.sub(r" +", " ", cleaned)
     return cleaned.strip()
+
+
+def _batch_translate_segments(
+    texts_to_translate: list[str],
+    source_lang: str,
+    target_lang: str,
+    engine: str,
+    glossary: str = None,
+) -> list[str]:
+    """Translate multiple segments in one call, using explicit markers for LLM engines."""
+    from kalanjiyam.utils.translation_engine import (
+        BharatGenTranslateEngine,
+        LlmGemmaTranslateEngine,
+        TranslationEngineFactory,
+    )
+
+    try:
+        is_llm = isinstance(
+            TranslationEngineFactory.create(engine),
+            (LlmGemmaTranslateEngine, BharatGenTranslateEngine),
+        )
+    except Exception:
+        is_llm = False
+
+    use_markers = is_llm and len(texts_to_translate) > 1
+    if use_markers:
+        joined_text = "\n\n".join(
+            f"[[SEG_{idx}]]\n{t}\n[[/SEG_{idx}]]"
+            for idx, t in enumerate(texts_to_translate)
+        )
+    else:
+        joined_text = "\n\n".join(texts_to_translate)
+
+    trans_kwargs = {"glossary": glossary} if glossary else {}
+    translation_response = translate_text(
+        joined_text, source_lang, target_lang, engine, **trans_kwargs
+    )
+    raw_output = translation_response.translated_text or ""
+
+    if use_markers:
+        extracted_map: dict[int, str] = {}
+        for idx in range(len(texts_to_translate)):
+            match = re.search(
+                rf"\[\[SEG_{idx}\]\]\s*([\s\S]*?)\s*\[\[/SEG_{idx}\]\]",
+                raw_output,
+            )
+            if match:
+                extracted_map[idx] = _clean_translation_output(match.group(1))
+
+        if extracted_map:
+            results = []
+            for idx, orig in enumerate(texts_to_translate):
+                if idx in extracted_map:
+                    results.append(extracted_map[idx])
+                else:
+                    resp = translate_text(
+                        orig, source_lang, target_lang, engine, **trans_kwargs
+                    )
+                    results.append(_clean_translation_output(resp.translated_text))
+            return results
+
+        # Never leak raw [[SEG_i]] markers into fallback splitting
+        raw_output = re.sub(r"\[\[/?SEG_\d+\]\]", "", raw_output)
+
+    translated_segments = [
+        _clean_translation_output(seg) for seg in raw_output.split("\n\n")
+    ]
+    if len(translated_segments) != len(texts_to_translate):
+        translated_segments = [
+            _clean_translation_output(s)
+            for s in re.split(r"\n+", raw_output)
+            if s.strip()
+        ]
+    if len(translated_segments) != len(texts_to_translate):
+        raise ValueError("Mismatched translated segments count in batch translation")
+    return translated_segments
 
 
 def _translate_html_content(
@@ -2277,50 +2355,24 @@ def _translate_html_content(
 
                     if texts_to_translate:
                         try:
-                            # Batch translate all matching segments by joining them with double newlines
-                            joined_text = "\n\n".join(texts_to_translate)
-                            trans_kwargs = {}
-                            if glossary:
-                                trans_kwargs["glossary"] = glossary
-                            translation_response = translate_text(
-                                joined_text,
+                            translated_segments = _batch_translate_segments(
+                                texts_to_translate,
                                 source_lang,
                                 target_lang,
                                 engine,
-                                **trans_kwargs,
+                                glossary=glossary,
                             )
-                            # Split back the translated segments
-                            translated_segments = [
-                                _clean_translation_output(seg)
-                                for seg in translation_response.translated_text.split(
-                                    "\n\n"
-                                )
-                            ]
-
-                            # If count doesn't match, try splitting by single/consecutive newlines
-                            if len(translated_segments) != len(texts_to_translate):
-                                translated_segments = [
-                                    _clean_translation_output(s)
-                                    for s in re.split(
-                                        r"\n+", translation_response.translated_text
-                                    )
-                                    if s.strip()
+                            for idx, translated_segment in zip(
+                                indices_to_translate, translated_segments
+                            ):
+                                sub_text = subparts[idx]
+                                leading_ws = sub_text[
+                                    : len(sub_text) - len(sub_text.lstrip())
                                 ]
-
-                            if len(translated_segments) == len(texts_to_translate):
-                                for idx, translated_segment in zip(
-                                    indices_to_translate, translated_segments
-                                ):
-                                    sub_text = subparts[idx]
-                                    leading_ws = sub_text[
-                                        : len(sub_text) - len(sub_text.lstrip())
-                                    ]
-                                    trailing_ws = sub_text[len(sub_text.rstrip()) :]
-                                    subparts[idx] = (
-                                        f"{leading_ws}{translated_segment}{trailing_ws}"
-                                    )
-                            else:
-                                raise ValueError("Mismatched translated segments count")
+                                trailing_ws = sub_text[len(sub_text.rstrip()) :]
+                                subparts[idx] = (
+                                    f"{leading_ws}{translated_segment}{trailing_ws}"
+                                )
                         except Exception as batch_err:
                             logging.warning(
                                 f"Batched translation failed ({batch_err}), falling back to sequential."
@@ -2422,30 +2474,13 @@ def _translate_blocks(
 
     # Attempt batched translation in a single call
     try:
-        joined_text = "\n\n".join(texts_to_translate)
-        trans_kwargs = {}
-        if glossary:
-            trans_kwargs["glossary"] = glossary
-        translation_response = translate_text(
-            joined_text, source_lang, target_lang, engine, **trans_kwargs
+        translated_segments = _batch_translate_segments(
+            texts_to_translate,
+            source_lang,
+            target_lang,
+            engine,
+            glossary=glossary,
         )
-        translated_segments = [
-            _clean_translation_output(seg)
-            for seg in translation_response.translated_text.split("\n\n")
-        ]
-
-        # Fallback to single newlines if count doesn't match
-        if len(translated_segments) != len(texts_to_translate):
-            translated_segments = [
-                _clean_translation_output(s)
-                for s in re.split(r"\n+", translation_response.translated_text)
-                if s.strip()
-            ]
-
-        if len(translated_segments) != len(texts_to_translate):
-            raise ValueError(
-                "Mismatched translated segments count in batch translation"
-            )
 
         # Apply translations back to parsed structures
         for target, translated in zip(translation_targets, translated_segments):

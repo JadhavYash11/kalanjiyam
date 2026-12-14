@@ -591,6 +591,92 @@ def test_translate_api_preserves_angle_bracket_placeholders(rama_client):
         assert pv.revisions[0].content == "हस्ताक्षर: <बाहरी परीक्षक का नाम>"
 
 
+def test_translate_api_llm_uses_segment_markers_to_prevent_drift(rama_client):
+    from unittest.mock import patch
+    from kalanjiyam.utils.translation_engine import TranslationResponse
+    from kalanjiyam.queries import get_session
+    import kalanjiyam.database as db
+
+    session = get_session()
+    session.query(db.Translation).delete()
+    session.query(db.Revision).filter(db.Revision.id > 1).delete()
+    session.commit()
+
+    with patch("kalanjiyam.views.proofing.page.translate_text") as mock_translate:
+        mock_translate.return_value = TranslationResponse(
+            translated_text=(
+                "[[SEG_0]]\nप्रति\n[[/SEG_0]]\n\n"
+                "[[SEG_1]]\nप्रिय प्रा. ____,\n[[/SEG_1]]"
+            ),
+            source_language="en",
+            target_language="mr",
+            engine="llm_gemma",
+        )
+
+        payload = {
+            "blocks": [
+                {"id": "b1", "type": "paragraph", "content": "To"},
+                {"id": "b2", "type": "paragraph", "content": "Dear Prof. ____,"},
+            ]
+        }
+        r = rama_client.post(
+            "/api/translate/test-project/1/?source_lang=en&target_lang=mr&engine=llm_gemma",
+            json=payload,
+        )
+        assert r.status_code == 200
+        data = r.get_json()
+        assert data["blocks"][0]["content"] == "प्रति"
+        assert data["blocks"][1]["content"] == "प्रिय प्रा. ____,"
+        sent_text = mock_translate.call_args[0][0]
+        assert "[[SEG_0]]\nTo\n[[/SEG_0]]" in sent_text
+        assert "[[SEG_1]]\nDear Prof. ____,\n[[/SEG_1]]" in sent_text
+
+
+def test_translate_api_llm_partial_segment_markers_never_leak(rama_client):
+    from unittest.mock import patch
+    from kalanjiyam.utils.translation_engine import TranslationResponse
+    from kalanjiyam.queries import get_session
+    import kalanjiyam.database as db
+
+    session = get_session()
+    session.query(db.Translation).delete()
+    session.query(db.Revision).filter(db.Revision.id > 1).delete()
+    session.commit()
+
+    with patch("kalanjiyam.views.proofing.page.translate_text") as mock_translate:
+        # Batch response omits SEG_1 marker; should preserve SEG_0 and translate SEG_1 individually
+        mock_translate.side_effect = [
+            TranslationResponse(
+                translated_text="[[SEG_0]]\nप्रति\n[[/SEG_0]]",
+                source_language="en",
+                target_language="mr",
+                engine="llm_gemma",
+            ),
+            TranslationResponse(
+                translated_text="प्रिय प्रा. ____,",
+                source_language="en",
+                target_language="mr",
+                engine="llm_gemma",
+            ),
+        ]
+
+        payload = {
+            "blocks": [
+                {"id": "b1", "type": "paragraph", "content": "To"},
+                {"id": "b2", "type": "paragraph", "content": "Dear Prof. ____,"},
+            ]
+        }
+        r = rama_client.post(
+            "/api/translate/test-project/1/?source_lang=en&target_lang=mr&engine=llm_gemma",
+            json=payload,
+        )
+        assert r.status_code == 200
+        data = r.get_json()
+        assert data["blocks"][0]["content"] == "प्रति"
+        assert data["blocks"][1]["content"] == "प्रिय प्रा. ____,"
+        assert mock_translate.call_count == 2
+
+
 
 
 
