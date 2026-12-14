@@ -266,3 +266,78 @@ def test_documents_to_pdf__heading_subheading_footnote_formatting(monkeypatch):
     doc.close()
     assert span_sizes["heading"] > span_sizes["body"] > span_sizes["footnote"]
 
+
+def test_documents_to_pdf__resolves_overlapping_bboxes_and_preserves_columns(monkeypatch):
+    from unittest.mock import MagicMock
+    import fitz
+    from kalanjiyam.utils.page_document import Block, PageDocument
+
+    project = MagicMock()
+    project.slug = "overlap-pdf-test"
+
+    page = MagicMock()
+    page.slug = "1"
+    page.page_width = 595
+    page.page_height = 842
+
+    rev = MagicMock()
+    rev.content = "Overlap test"
+    blocks = [
+        Block(id="b1", type="paragraph", bbox=[40, 40, 550, 140], content="UpperBlockText", reading_order=1),
+        Block(id="b2", type="paragraph", bbox=[40, 100, 270, 180], content="LeftColText", reading_order=2),
+        Block(id="b3", type="paragraph", bbox=[300, 100, 550, 180], content="RightColText", reading_order=3),
+        # Unpositioned block when another block is already near page bottom
+        Block(id="b4", type="paragraph", bbox=[40, 740, 550, 810], content="BottomAnchorText", reading_order=4),
+        Block(id="b5", type="paragraph", bbox=[0, 0, 0, 0], content="AddedUnpositionedText", reading_order=5),
+    ]
+    doc_obj = PageDocument(
+        page_width=595,
+        page_height=842,
+        content_format="blocks",
+        pipeline="test",
+        layout_html=None,
+        blocks=blocks,
+    )
+    page.revisions = [rev]
+
+    monkeypatch.setattr(
+        "kalanjiyam.utils.document_storage.load_revision_document",
+        lambda r: {"blocks": [b.to_dict() for b in blocks]},
+    )
+    monkeypatch.setattr(
+        "kalanjiyam.utils.page_document.document_for_revision",
+        lambda r, p: doc_obj,
+    )
+
+    pdf_bytes = pu.documents_to_pdf(project, [page])
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    assert len(doc) == 1
+
+    text_boxes = {}
+    for blk in doc[0].get_text("dict")["blocks"]:
+        if blk.get("type") != 0:
+            continue
+        for line in blk.get("lines", []):
+            for span in line.get("spans", []):
+                txt = (span.get("text") or "").strip()
+                for key in ("UpperBlockText", "LeftColText", "RightColText", "BottomAnchorText", "AddedUnpositionedText"):
+                    if key in txt:
+                        text_boxes[key] = span["bbox"]
+    doc.close()
+
+    assert set(text_boxes.keys()) == {
+        "UpperBlockText",
+        "LeftColText",
+        "RightColText",
+        "BottomAnchorText",
+        "AddedUnpositionedText",
+    }
+    # Left and Right columns pushed strictly below UpperBlockText
+    assert text_boxes["LeftColText"][1] >= text_boxes["UpperBlockText"][3]
+    assert text_boxes["RightColText"][1] >= text_boxes["UpperBlockText"][3]
+    # Left and Right columns remain side-by-side (vertical overlap, horizontal separation)
+    assert abs(text_boxes["LeftColText"][1] - text_boxes["RightColText"][1]) < 5.0
+    assert text_boxes["RightColText"][0] > text_boxes["LeftColText"][2]
+    # Unpositioned block placed below BottomAnchorText without overlapping it
+    assert text_boxes["AddedUnpositionedText"][1] >= text_boxes["BottomAnchorText"][3]
+

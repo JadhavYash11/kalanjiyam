@@ -726,19 +726,126 @@ def _blocks_to_flow_html(blocks: list[Block], content_format: str = "plain") -> 
     return "\n".join(parts)
 
 
+def resolve_vertical_overlaps(
+    rects: list[tuple[float, float, float, float]],
+    *,
+    min_gap: float = 2.0,
+    overlap_eps: float = 0.5,
+    max_bottom: float | None = None,
+    h_overlap_ratio: float = 0.05,
+) -> list[tuple[float, float, float, float]]:
+    """Push down vertically overlapping boxes that share horizontal span.
+
+    Resolves collisions in top-to-bottom order so side-by-side columns stay intact,
+    while returning resolved boxes in the original input order. If ``max_bottom``
+    is provided and resolved boxes extend below it, vertical coordinates are
+    uniformly scaled into ``[min_top, max_bottom]`` so nothing clips off-page or
+    re-introduces overlaps.
+    """
+    if not rects:
+        return []
+
+    n = len(rects)
+    resolved: list[tuple[float, float, float, float]] = list(rects)
+    order = sorted(range(n), key=lambda i: (rects[i][1], rects[i][0], i))
+    placed: list[tuple[float, float, float, float]] = []
+
+    for idx in order:
+        x1, y1, x2, y2 = rects[idx]
+        if x2 < x1:
+            x1, x2 = x2, x1
+        if y2 < y1:
+            y1, y2 = y2, y1
+        h = y2 - y1
+        w = x2 - x1
+
+        if w > 0 and h > 0:
+            changed = True
+            while changed:
+                changed = False
+                for px1, py1, px2, py2 in placed:
+                    pw = px2 - px1
+                    if pw <= 0:
+                        continue
+                    min_w = min(w, pw)
+                    h_overlap = min(x2, px2) - max(x1, px1)
+                    h_thresh = min(min_w * 0.5, max(2.0, min_w * h_overlap_ratio))
+                    if h_overlap <= h_thresh:
+                        continue
+                    if y1 < py2 - overlap_eps and y2 > py1 + overlap_eps:
+                        y1 = py2 + min_gap
+                        y2 = y1 + h
+                        changed = True
+
+        box = (x1, y1, x2, y2)
+        resolved[idx] = box
+        if w > 0 and h > 0:
+            placed.append(box)
+
+    if max_bottom is not None and placed:
+        min_top = min(r[1] for r in placed)
+        cur_bottom = max(r[3] for r in placed)
+        if cur_bottom > max_bottom and cur_bottom > min_top and max_bottom > min_top:
+            scale = (max_bottom - min_top) / (cur_bottom - min_top)
+            resolved = [
+                (
+                    rx1,
+                    min_top + (ry1 - min_top) * scale,
+                    rx2,
+                    min_top + (ry2 - min_top) * scale,
+                )
+                for (rx1, ry1, rx2, ry2) in resolved
+            ]
+
+    return resolved
+
+
 def _blocks_to_replica_html(
     blocks: list[Block], page_width: int, page_height: int, content_format: str = "plain"
 ) -> str:
-    inner = []
-    for block in sorted(blocks, key=lambda b: b.reading_order):
+    ordered = sorted(blocks, key=lambda b: b.reading_order)
+    if not ordered:
+        return (
+            f'<div class="ocr-replica-page" '
+            f'style="position: relative; aspect-ratio:{page_width}/{page_height};"></div>'
+        )
+
+    valid_max_y = max(
+        (
+            float(b.bbox[3])
+            for b in ordered
+            if len(b.bbox) == 4 and b.bbox[2] > b.bbox[0] and b.bbox[3] > b.bbox[1]
+        ),
+        default=0.0,
+    )
+    fallback_h = max(1.0, page_height * 0.05)
+    fallback_gap = max(1.0, page_height * 0.01)
+    cursor_y = valid_max_y + fallback_gap if valid_max_y > 0 else 0.0
+
+    raw_rects: list[tuple[float, float, float, float]] = []
+    for block in ordered:
         x1, y1, x2, y2 = block.bbox
         if x2 <= x1 or y2 <= y1:
-            left, top, width, height = 0, 0, 100, 5
+            raw_rects.append((0.0, cursor_y, float(page_width), cursor_y + fallback_h))
+            cursor_y += fallback_h + fallback_gap
         else:
-            left = 100 * x1 / page_width
-            top = 100 * y1 / page_height
-            width = 100 * (x2 - x1) / page_width
-            height = 100 * (y2 - y1) / page_height
+            raw_rects.append((float(x1), float(y1), float(x2), float(y2)))
+
+    resolved_rects = resolve_vertical_overlaps(
+        raw_rects,
+        min_gap=max(1.0, page_height * 0.002),
+    )
+    effective_height = max(
+        float(page_height),
+        max((r[3] for r in resolved_rects), default=float(page_height)),
+    )
+
+    inner = []
+    for block, (rx1, ry1, rx2, ry2) in zip(ordered, resolved_rects):
+        left = 100 * rx1 / page_width
+        top = 100 * ry1 / effective_height
+        width = 100 * (rx2 - rx1) / page_width
+        height = 100 * (ry2 - ry1) / effective_height
         inner_html = _block_replica_inner_html(block, content_format=content_format)
         inner.append(
             f'<div class="ocr-replica-block ocr-replica-block--{block.type}" '
@@ -749,7 +856,7 @@ def _blocks_to_replica_html(
         )
     return (
         f'<div class="ocr-replica-page" '
-        f'style="position: relative; aspect-ratio:{page_width}/{page_height};">'
+        f'style="position: relative; aspect-ratio:{page_width}/{effective_height:.0f};">'
         f'{"".join(inner)}</div>'
     )
 

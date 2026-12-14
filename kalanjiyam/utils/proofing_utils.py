@@ -1195,7 +1195,7 @@ def documents_to_pdf(project, pages) -> bytes:
     """Download pages compiled into a single PDF document in replica layout."""
     import fitz
     from kalanjiyam.utils.assets import get_page_image_filepath
-    from kalanjiyam.utils.page_document import document_for_revision
+    from kalanjiyam.utils.page_document import document_for_revision, resolve_vertical_overlaps
     import os
     import re
     import glob
@@ -1318,19 +1318,29 @@ def documents_to_pdf(project, pages) -> bytes:
                     (max(float(b.bbox[1]), float(b.bbox[3])) * scale_y for b in doc_obj.blocks if _is_valid_bbox(b.bbox)),
                     default=36.0,
                 )
-                cursor_y = min(max_valid_y + 12.0, height - 60.0)
+                cursor_y = max_valid_y + 12.0
 
+                raw_rects = []
                 for block in doc_obj.blocks:
                     if _is_valid_bbox(block.bbox):
                         x1 = min(float(block.bbox[0]), float(block.bbox[2])) * scale_x
                         y1 = min(float(block.bbox[1]), float(block.bbox[3])) * scale_y
                         x2 = max(float(block.bbox[0]), float(block.bbox[2])) * scale_x
                         y2 = max(float(block.bbox[1]), float(block.bbox[3])) * scale_y
-                        rect = fitz.Rect(x1, y1, x2, y2)
+                        raw_rects.append((x1, y1, x2, y2))
                     else:
                         # Fallback box for unpositioned blocks (e.g. newly added blocks)
-                        rect = fitz.Rect(36, cursor_y, width - 36, min(cursor_y + 40, height - 20))
-                        cursor_y = min(rect.y1 + 8, height - 20)
+                        raw_rects.append((36.0, cursor_y, float(width - 36), cursor_y + 40.0))
+                        cursor_y += 48.0
+
+                resolved_rects = resolve_vertical_overlaps(
+                    raw_rects,
+                    min_gap=2.0,
+                    max_bottom=float(height - 18),
+                )
+
+                for block, (rx1, ry1, rx2, ry2) in zip(doc_obj.blocks, resolved_rects):
+                    rect = fitz.Rect(rx1, ry1, rx2, ry2)
 
                     if not rect or rect.is_empty or rect.is_infinite or not rect.is_valid or rect.width <= 0 or rect.height <= 0:
                         continue

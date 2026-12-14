@@ -323,3 +323,46 @@ def test_angle_bracket_placeholders_preserved_in_plain_text_and_html():
     replica_html = doc.to_html(replica=True)
     assert '<img src="/static/sig.png">' in replica_html
     assert "Sign: &lt;Name of External Examiner&gt;" in replica_html
+
+
+def test_resolve_vertical_overlaps_preserves_columns_and_pushes_collisions():
+    from kalanjiyam.utils.page_document import resolve_vertical_overlaps
+
+    rects = [
+        (40.0, 40.0, 550.0, 140.0),   # wide header expanded into next row
+        (40.0, 110.0, 280.0, 190.0),  # left col overlapping header
+        (310.0, 110.0, 550.0, 190.0), # right col overlapping header (side-by-side with left col)
+        (40.0, 180.0, 280.0, 240.0),  # left col overlapping first left col block
+    ]
+    resolved = resolve_vertical_overlaps(rects, min_gap=2.0)
+
+    # Header stays at top
+    assert resolved[0] == (40.0, 40.0, 550.0, 140.0)
+    # Left and right columns both pushed below header, still side-by-side at y1=142
+    assert resolved[1][1] == 142.0 and resolved[1][3] == 222.0
+    assert resolved[2][1] == 142.0 and resolved[2][3] == 222.0
+    # Second left column block pushed below first left column block
+    assert resolved[3][1] == 224.0 and resolved[3][3] == 284.0
+
+
+def test_replica_html_resolves_overlapping_and_invalid_bboxes():
+    import re
+    from kalanjiyam.utils.page_document import Block
+
+    doc = PageDocument(
+        page_width=1000,
+        page_height=1000,
+        pipeline="standard",
+        layout_html=None,
+        content_format="blocks",
+        blocks=[
+            Block(id="b1", type="paragraph", bbox=[50, 100, 950, 300], content="Top", reading_order=1),
+            Block(id="b2", type="paragraph", bbox=[50, 200, 950, 350], content="Overlapping", reading_order=2),
+            Block(id="b3", type="paragraph", bbox=[0, 0, 0, 0], content="Unpositioned", reading_order=3),
+        ],
+    )
+    html = doc.to_html(replica=True)
+    tops = [float(m) for m in re.findall(r"top:([\d.]+)%", html)]
+    assert len(tops) == 3
+    assert tops[0] < tops[1] < tops[2]
+    assert tops[1] >= 30.0  # pushed past b1's bottom (300/1000 = 30%)

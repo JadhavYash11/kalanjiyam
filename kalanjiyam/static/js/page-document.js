@@ -767,3 +767,61 @@ export function plainTextToHtmlTable(text) {
   html += '</table>';
   return html;
 }
+
+export function resolveVerticalOverlaps(rects, options = {}) {
+  if (!Array.isArray(rects) || !rects.length) return [];
+
+  const minGap = options.minGap ?? 2;
+  const overlapEps = options.overlapEps ?? 0.5;
+  const hOverlapRatio = options.hOverlapRatio ?? 0.05;
+
+  const normalized = rects.map((r) => {
+    const [rawX1, rawY1, rawX2, rawY2] = r;
+    const x1 = Math.min(rawX1, rawX2);
+    const x2 = Math.max(rawX1, rawX2);
+    const y1 = Math.min(rawY1, rawY2);
+    const y2 = Math.max(rawY1, rawY2);
+    return [x1, y1, x2, y2];
+  });
+
+  const order = normalized
+    .map((_, idx) => idx)
+    .sort((a, b) => normalized[a][1] - normalized[b][1] || normalized[a][0] - normalized[b][0] || a - b);
+
+  const resolved = new Array(normalized.length);
+  const placed = [];
+
+  for (const idx of order) {
+    let [x1, y1, x2, y2] = normalized[idx];
+    const h = y2 - y1;
+    const w = x2 - x1;
+
+    if (w > 0 && h > 0) {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const [px1, py1, px2, py2] of placed) {
+          const pw = px2 - px1;
+          if (pw <= 0) continue;
+          const minW = Math.min(w, pw);
+          const hOverlap = Math.min(x2, px2) - Math.max(x1, px1);
+          const hThresh = Math.min(minW * 0.5, Math.max(2, minW * hOverlapRatio));
+          if (hOverlap <= hThresh) continue;
+          if (y1 < py2 - overlapEps && y2 > py1 + overlapEps) {
+            y1 = py2 + minGap;
+            y2 = y1 + h;
+            changed = true;
+          }
+        }
+      }
+    }
+
+    const box = [x1, y1, x2, y2];
+    resolved[idx] = box;
+    if (w > 0 && h > 0) {
+      placed.push(box);
+    }
+  }
+
+  return resolved;
+}
