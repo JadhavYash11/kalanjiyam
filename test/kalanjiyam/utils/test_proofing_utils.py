@@ -435,8 +435,200 @@ def test_documents_to_pdf__preserves_bold_italic_underline_newlines_and_indic_bo
     # Indic bold uses Bold font when NotoSansDevanagari-Bold is installed
     if os.path.isfile("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"):
         deva_bold_spans = [
-            s for s in spans if "NotoSansDevanagari-Bold" in (s.get("font") or "")
+            s
+            for s in spans
+            if "devanagari" in (s.get("font") or "").lower()
+            and (s["flags"] & 16)
         ]
         assert deva_bold_spans
-        assert all(s["flags"] & 16 for s in deva_bold_spans)
+
+
+def test_prepare_html_for_pdf_newlines_in_cells_lists_and_before_blocks():
+    out_table, _ = pu._prepare_html_for_pdf("<table>\n  <tr>\n    <td>Line1\nLine2</td>\n  </tr>\n</table>")
+    assert "<td>Line1<br>Line2</td>" in out_table
+    assert "<table><br>" not in out_table
+    assert "<tr><br>" not in out_table
+
+    out_list, _ = pu._prepare_html_for_pdf("<ul>\n  <li>Item1\nItem2</li>\n</ul>")
+    assert "<li>Item1<br>Item2</li>" in out_list
+    assert "<ul><br>" not in out_list
+
+    out_mixed, _ = pu._prepare_html_for_pdf("First line\n<p>Second</p>")
+    assert out_mixed == "First line<p>Second</p>"
+
+
+def test_documents_to_pdf__font_subsetting_keeps_multi_block_pdf_compact(monkeypatch):
+    from unittest.mock import MagicMock
+    from kalanjiyam.utils.page_document import Block, PageDocument
+
+    project = MagicMock()
+    project.slug = "compact-pdf-test"
+
+    page = MagicMock()
+    page.slug = "1"
+    page.page_width = 595
+    page.page_height = 842
+
+    rev = MagicMock()
+    rev.content = "Compact"
+    blocks = [
+        Block(
+            id=f"b{i}",
+            type="paragraph",
+            bbox=[40, 20 + i * 24, 550, 42 + i * 24],
+            content=f"Block {i} <b>Bold</b> हिन्दी <b>बोल्ड</b>",
+            reading_order=i + 1,
+        )
+        for i in range(30)
+    ]
+    doc_obj = PageDocument(
+        page_width=595,
+        page_height=842,
+        content_format="blocks",
+        pipeline="test",
+        layout_html=None,
+        blocks=blocks,
+    )
+    page.revisions = [rev]
+
+    monkeypatch.setattr(
+        "kalanjiyam.utils.document_storage.load_revision_document",
+        lambda r: {"blocks": [b.to_dict() for b in blocks]},
+    )
+    monkeypatch.setattr(
+        "kalanjiyam.utils.page_document.document_for_revision",
+        lambda r, p: doc_obj,
+    )
+
+    pdf_bytes = pu.documents_to_pdf(project, [page])
+    # Without subsetting + garbage collection, 30 blocks embeds 90 full TTFs (>30 MB).
+    assert len(pdf_bytes) < 512 * 1024
+
+
+def test_documents_to_pdf__alignment_pipe_table_and_missing_noto_dir(monkeypatch):
+    from unittest.mock import MagicMock
+    import fitz
+    from kalanjiyam.utils.page_document import Block, PageDocument
+
+    project = MagicMock()
+    project.slug = "align-table-fallback-test"
+
+    page = MagicMock()
+    page.slug = "1"
+    page.page_width = 595
+    page.page_height = 842
+
+    rev = MagicMock()
+    rev.content = "Align and table"
+    blocks = [
+        Block(
+            id="b1",
+            type="paragraph",
+            bbox=[40, 40, 550, 80],
+            content='<p align="left">LeftAligned</p>',
+            reading_order=1,
+        ),
+        Block(
+            id="b2",
+            type="paragraph",
+            bbox=[40, 90, 550, 130],
+            content='<div style="text-align: center;">CenterAligned</div>',
+            reading_order=2,
+        ),
+        Block(
+            id="b3",
+            type="paragraph",
+            bbox=[40, 140, 550, 180],
+            content='<p align="right">RightAligned</p>',
+            reading_order=3,
+        ),
+        Block(
+            id="b4",
+            type="table",
+            bbox=[40, 200, 550, 320],
+            content="ColAlpha | ColBeta\nRowOneA | RowOneB",
+            reading_order=4,
+        ),
+    ]
+    doc_obj = PageDocument(
+        page_width=595,
+        page_height=842,
+        content_format="blocks",
+        pipeline="test",
+        layout_html=None,
+        blocks=blocks,
+    )
+    page.revisions = [rev]
+
+    monkeypatch.setattr(
+        "kalanjiyam.utils.document_storage.load_revision_document",
+        lambda r: {"blocks": [b.to_dict() for b in blocks]},
+    )
+    monkeypatch.setattr(
+        "kalanjiyam.utils.page_document.document_for_revision",
+        lambda r, p: doc_obj,
+    )
+
+    # 1. With system Noto dir (or fallback): verify alignment and pipe-table cells
+    pdf_bytes = pu.documents_to_pdf(project, [page])
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    spans = [
+        s
+        for blk in doc[0].get_text("dict")["blocks"]
+        if blk.get("type") == 0
+        for line in blk.get("lines", [])
+        for s in line.get("spans", [])
+    ]
+    doc.close()
+
+    def _x0(token):
+        return next(s for s in spans if token in (s.get("text") or ""))["bbox"][0]
+
+    assert _x0("LeftAligned") < _x0("CenterAligned") < _x0("RightAligned")
+    # Pipe table rendered as separate columns (ColBeta to the right of ColAlpha) and rows (RowOneA below ColAlpha)
+    col_a = next(s for s in spans if "ColAlpha" in (s.get("text") or ""))
+    col_b = next(s for s in spans if "ColBeta" in (s.get("text") or ""))
+    row_a = next(s for s in spans if "RowOneA" in (s.get("text") or ""))
+    assert col_b["bbox"][0] > col_a["bbox"][2]
+    assert row_a["bbox"][1] > col_a["bbox"][1]
+
+    # 2. Missing _NOTO_FONT_DIR path (has_latin_face=False fallback) still renders valid PDF
+    monkeypatch.setattr(pu, "_NOTO_FONT_DIR", "/nonexistent/noto-font-dir")
+    fallback_pdf = pu.documents_to_pdf(project, [page])
+    doc2 = fitz.open(stream=fallback_pdf, filetype="pdf")
+    text2 = doc2[0].get_text()
+    doc2.close()
+    assert "LeftAligned" in text2
+    assert "CenterAligned" in text2
+    assert "ColAlpha" in text2
+
+
+def test_insert_styled_text_logs_warning_and_falls_back(caplog):
+    import logging
+    import fitz
+
+    class BrokenHtmlPage:
+        def __init__(self):
+            self.called_textbox = None
+
+        def insert_htmlbox(self, *args, **kwargs):
+            raise RuntimeError("boom htmlbox")
+
+        def insert_textbox(self, rect, text, fontname="helv", fontsize=10, align=0):
+            self.called_textbox = (rect, text, fontname, fontsize)
+
+    mock_page = BrokenHtmlPage()
+    with caplog.at_level(logging.WARNING):
+        pu._insert_styled_text(
+            mock_page,
+            fitz.Rect(10, 10, 200, 100),
+            "<b>Hello</b> world",
+            lambda txt: "latin",
+            10,
+        )
+
+    assert mock_page.called_textbox is not None
+    assert mock_page.called_textbox[1] == "Hello world"
+    assert mock_page.called_textbox[2] == "latin"
+    assert any("insert_htmlbox failed" in r.message for r in caplog.records)
 
