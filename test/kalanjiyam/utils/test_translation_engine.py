@@ -956,3 +956,62 @@ class TestMixedLanguageTranslationHelpers:
 
         hon_line = "An honorarium of <Amount Rs. 12500/- (for referee)> will be paid."
         assert SENTENCE_SPLIT_REGEX.split(hon_line) == [hon_line]
+
+    @patch("httpx.Client")
+    def test_get_available_translation_engines_manch_gateway_models(self, mock_client_class):
+        """manch-gateway models map gemma-4-31b -> llm_gemma and param-translate -> param_translate."""
+        mock_client = Mock()
+        mock_client_class.return_value.__enter__.return_value = mock_client
+
+        models_resp = Mock(status_code=200)
+        models_resp.json.return_value = {
+            "data": [
+                {"id": "chandra-ocr"},
+                {"id": "gemma-4-31b"},
+                {"id": "param-17B-Thinking-LC4"},
+                {"id": "param-translate"},
+            ]
+        }
+        info_resp = Mock(status_code=404)
+        mock_client.get.side_effect = [models_resp, info_resp]
+
+        from flask import Flask
+        app = Flask("test_app")
+        app.config["TRANSLATION_SERVICE_URL"] = "http://host.docker.internal:18080/v1"
+
+        with app.app_context():
+            engines = get_available_translation_engines()
+            by_val = {e["value"]: e for e in engines}
+            assert set(by_val.keys()) == {"llm_gemma", "param_translate"}
+            assert by_val["llm_gemma"]["model_name"] == "gemma-4-31b"
+            assert by_val["param_translate"]["model_name"] == "param-translate"
+
+    @patch("httpx.Client")
+    def test_translate_llm_gemma_404_falls_back_to_gemma_4_31b(self, mock_client_class):
+        """When gateway returns 404 model pool not found for gemma-4, retry with gemma-4-31b."""
+        mock_client = Mock()
+        mock_client_class.return_value.__enter__.return_value = mock_client
+
+        resp_404 = Mock(status_code=404)
+        resp_404.text = '{"error":{"code":404,"message":"model pool not found"}}'
+        resp_404.json.return_value = {"error": {"code": 404, "message": "model pool not found"}}
+
+        resp_ok = Mock(status_code=200)
+        resp_ok.json.return_value = {
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "Translated"}}]
+        }
+        mock_client.post.side_effect = [resp_404, resp_ok]
+
+        from flask import Flask
+        app = Flask("test_app")
+        app.config["TRANSLATION_SERVICE_URL"] = "http://host.docker.internal:18080/v1"
+        app.config["LLM_GEMMA_TRANSLATION_API_URL"] = "http://host.docker.internal:18080/v1/chat/completions"
+
+        with app.app_context():
+            engine = LlmGemmaTranslateEngine()
+            response = engine.translate("Hello", "en", "hi")
+            assert response.translated_text == "Translated"
+            assert mock_client.post.call_count == 2
+            assert mock_client.post.call_args_list[0][1]["json"]["model"] == "gemma-4"
+            assert mock_client.post.call_args_list[1][1]["json"]["model"] == "gemma-4-31b"
+

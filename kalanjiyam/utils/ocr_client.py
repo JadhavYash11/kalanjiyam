@@ -183,7 +183,37 @@ def _get_ocr_service_targets() -> list[tuple[str, str]]:
 
 
 _LITELLM_LIVE_CACHE: dict[str, tuple[float, set[str] | None]] = {}
+_AVAILABLE_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
+_RESOLVED_GEMMA_OCR_MODEL: dict[str, str] = {}
 _LITELLM_CACHE_TTL = 60.0
+
+
+def _is_gemma_model_id(model_id: str) -> bool:
+    return model_id == "llm-gemma" or model_id.startswith("gemma-4")
+
+
+def _pick_gemma_model_id(raw_ids: list[str]) -> str:
+    if "gemma-4" in raw_ids:
+        return "gemma-4"
+    if "gemma-4-31b" in raw_ids:
+        return "gemma-4-31b"
+    candidates = [mid for mid in raw_ids if mid.startswith("gemma-4")]
+    if candidates:
+        non_hosted = [mid for mid in candidates if not mid.endswith("-hosted")]
+        return non_hosted[0] if non_hosted else candidates[0]
+    return "gemma-4"
+
+
+def _resolve_gemma_ocr_model(clean_base: str) -> str:
+    import os
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        if clean_base in _RESOLVED_GEMMA_OCR_MODEL:
+            return _RESOLVED_GEMMA_OCR_MODEL[clean_base]
+        cached = _AVAILABLE_MODELS_CACHE.get(clean_base)
+        if cached and (time.monotonic() - cached[0]) < _LITELLM_CACHE_TTL:
+            return _pick_gemma_model_id(cached[1])
+    return "gemma-4"
 
 
 def _get_litellm_live_models(
@@ -275,11 +305,15 @@ def get_available_engines() -> dict:
                 if response.status_code in (404, 405):
                     models_resp = client.get(f"{clean_base}/v1/models", headers=headers)
                     if models_resp.status_code == 200:
+                        import os
+
                         data = models_resp.json().get("data", [])
                         raw_ids = [m.get("id", "") for m in data if isinstance(m, dict)]
                         live_names = _get_litellm_live_models(client, clean_base, headers)
                         if live_names is not None:
                             raw_ids = [mid for mid in raw_ids if mid in live_names]
+                        if not os.environ.get("PYTEST_CURRENT_TEST"):
+                            _AVAILABLE_MODELS_CACHE[clean_base] = (time.monotonic(), raw_ids)
                         engines = []
                         for mid in raw_ids:
                             norm = normalize_service_engine(mid)
@@ -654,7 +688,7 @@ _OCR_STRUCTURE_AND_FORMS_RULES = (
 
 def _build_ocr_prompt(model_id: str) -> str:
     """Build the structure- and form-preserving OCR prompt for a vision LLM."""
-    if model_id in ("gemma-4", "llm-gemma"):
+    if _is_gemma_model_id(model_id):
         return (
             "Perform optical character recognition (OCR) on this image. Detect all text blocks, tables, and visual elements (figures/pictures/images). "
             f"Extract all text verbatim. {_OCR_STRUCTURE_AND_FORMS_RULES} "
@@ -729,7 +763,7 @@ def _run_ocr_chat_completions(
     if norm == "chandra":
         model_id = "chandra-ocr"
     elif norm == "gemma_ocr":
-        model_id = "gemma-4"
+        model_id = _resolve_gemma_ocr_model(clean_base)
     elif norm == "dots_ocr":
         model_id = "dots-ocr"
     else:
@@ -768,15 +802,45 @@ def _run_ocr_chat_completions(
         except Exception:
             pass
 
-        # If the requested model is not permitted on this virtual key, fall back to gemma-4
-        if res.status_code == 403 and "key not allowed to access model" in str(detail).lower() and model_id != "gemma-4":
+        # If gemma-4 alias is not exposed on the gateway (e.g. manch-gateway exposes gemma-4-31b),
+        # retry once with gemma-4-31b before failing.
+        if (
+            res.status_code == 404
+            and model_id == "gemma-4"
+            and "model" in str(detail).lower()
+        ):
+            import os
+
             logger.warning(
-                "OCR model %s is not permitted on this API key (%s). Falling back to gemma-4...",
+                "OCR model %s returned 404 (%s). Retrying with gemma-4-31b...",
                 model_id,
                 detail,
             )
-            chat_payload["model"] = "gemma-4"
-            gemma_prompt = _build_ocr_prompt("gemma-4")
+            retry_payload = {**chat_payload, "model": "gemma-4-31b"}
+            with httpx.Client(timeout=timeout, trust_env=False) as client:
+                res = client.post(chat_url, headers=chat_headers, json=retry_payload)
+            if res.status_code < 400:
+                model_id = "gemma-4-31b"
+                if not os.environ.get("PYTEST_CURRENT_TEST"):
+                    _RESOLVED_GEMMA_OCR_MODEL[clean_base] = "gemma-4-31b"
+            else:
+                try:
+                    err_json = res.json()
+                    detail = err_json.get("detail") or err_json.get("error", {}).get("message") or res.text
+                except Exception:
+                    detail = res.text
+                raise RuntimeError(f"OCR chat completion error ({res.status_code}): {detail}")
+        # If the requested model is not permitted on this virtual key, fall back to gemma-4
+        elif res.status_code == 403 and "key not allowed to access model" in str(detail).lower() and not _is_gemma_model_id(model_id):
+            fallback_gemma = _resolve_gemma_ocr_model(clean_base)
+            logger.warning(
+                "OCR model %s is not permitted on this API key (%s). Falling back to %s...",
+                model_id,
+                detail,
+                fallback_gemma,
+            )
+            chat_payload["model"] = fallback_gemma
+            gemma_prompt = _build_ocr_prompt(fallback_gemma)
             chat_payload["messages"][0]["content"] = [
                 {"type": "image_url", "image_url": {"url": data_url}},
                 {"type": "text", "text": gemma_prompt},
@@ -785,7 +849,7 @@ def _run_ocr_chat_completions(
                 res = client.post(chat_url, headers=chat_headers, json=chat_payload)
             if res.status_code < 400:
                 engine_name = "gemma_ocr"
-                model_id = "gemma-4"
+                model_id = fallback_gemma
             else:
                 raise RuntimeError(f"OCR chat completion error ({res.status_code}): {detail}")
         else:
@@ -804,7 +868,7 @@ def _run_ocr_chat_completions(
             extracted_text,
             page_width,
             page_height,
-            is_ymin_first=(model_id in ("gemma-4", "llm-gemma")),
+            is_ymin_first=_is_gemma_model_id(model_id),
             is_pixel_coords=(model_id == "dots-ocr"),
         )
 

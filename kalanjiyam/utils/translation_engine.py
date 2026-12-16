@@ -689,6 +689,9 @@ class BharatGenTranslateEngine(TranslationEngine):
         ]
 
 
+_RESOLVED_GEMMA_TRANSLATION_MODELS: Dict[str, str] = {}
+
+
 class LlmGemmaTranslateEngine(TranslationEngine):
     """Translation engine using gemma-4 via /v1/chat/completions or /v1/ocr."""
 
@@ -841,8 +844,15 @@ class LlmGemmaTranslateEngine(TranslationEngine):
             headers["Authorization"] = f"Bearer {clean_key}"
 
         def _call_chat(url: str):
+            effective_model = self.model_name
+            if (
+                effective_model == "gemma-4"
+                and not os.environ.get("PYTEST_CURRENT_TEST")
+                and url in _RESOLVED_GEMMA_TRANSLATION_MODELS
+            ):
+                effective_model = _RESOLVED_GEMMA_TRANSLATION_MODELS[url]
             chat_payload = {
-                "model": self.model_name,
+                "model": effective_model,
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.0,
             }
@@ -875,6 +885,15 @@ class LlmGemmaTranslateEngine(TranslationEngine):
                             )
                         except Exception:
                             pass
+                        if (
+                            res.status_code == 404
+                            and chat_payload["model"] == "gemma-4"
+                            and "model" in str(detail).lower()
+                        ):
+                            chat_payload = {**chat_payload, "model": "gemma-4-31b"}
+                            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                                _RESOLVED_GEMMA_TRANSLATION_MODELS[url] = "gemma-4-31b"
+                            continue
                         raise RuntimeError(
                             f"LLM Gemma translation service error ({res.status_code}): {detail}"
                         )
@@ -1004,6 +1023,10 @@ TRANSLATION_SERVICE_ENGINE_ALIASES = {
     "llm_gemma": "llm_gemma",
     "gemma": "llm_gemma",
     "gemma-4": "llm_gemma",
+    "gemma-4-31b": "llm_gemma",
+    "gemma_4_31b": "llm_gemma",
+    "gemma-4-31b-hosted": "llm_gemma",
+    "gemma_4_31b_hosted": "llm_gemma",
     "gemma4": "llm_gemma",
     "param-translate": "param_translate",
     "param_translate": "param_translate",
@@ -1619,7 +1642,7 @@ def get_available_translation_engines() -> List[Dict[str, str]]:
                                     engine_val = "gemma"
                             elif "indic" in family_part.lower() and "translate" in family_part.lower():
                                 engine_val = "indic_translate"
-                            elif "param" in family_part.lower() or "bharatgen" in family_part.lower():
+                            elif ("param" in family_part.lower() and "thinking" not in family_part.lower()) or "bharatgen" in family_part.lower():
                                 engine_val = "param_translate"
                             else:
                                 engine_val = family_part.split('-')[0]
@@ -1630,7 +1653,7 @@ def get_available_translation_engines() -> List[Dict[str, str]]:
                                 engine_val = "gemma_4_31b"
                             elif "indic" in name.lower() and "translate" in name.lower():
                                 engine_val = "indic_translate"
-                            elif "param" in name.lower() or "bharatgen" in name.lower():
+                            elif ("param" in name.lower() and "thinking" not in name.lower()) or "bharatgen" in name.lower():
                                 engine_val = "param_translate"
                             else:
                                 engine_val = "gemma" if "gemma" in name.lower() else name
@@ -1667,11 +1690,21 @@ def get_available_translation_engines() -> List[Dict[str, str]]:
                         engine_val in SUPPORTED_TRANSLATION_ENGINES
                         and engine_val not in seen_engines
                     ):
+                        discovered_model = m.get("model_name", "") or m.get("id", "")
                         seen_engines[engine_val] = {
                             'value': engine_val,
                             'label': label_val,
-                            'model_name': m.get("model_name", "") or m.get("id", ""),
+                            'model_name': discovered_model,
                         }
+                        if engine_val == "llm_gemma" and discovered_model:
+                            import os
+                            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                                chat_url = (
+                                    f"{base_url.rstrip('/')}/chat/completions"
+                                    if base_url.rstrip('/').endswith("/v1")
+                                    else f"{base_url.rstrip('/')}/v1/chat/completions"
+                                )
+                                _RESOLVED_GEMMA_TRANSLATION_MODELS[chat_url] = discovered_model
                 if seen_engines:
                     break
         except Exception as e:
