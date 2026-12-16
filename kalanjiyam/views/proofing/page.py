@@ -2953,29 +2953,51 @@ def upload_image(project_slug, page_slug):
 
 @api.route("/glossaries", methods=["GET"])
 def get_glossaries():
-    """Proxy available glossaries from the external translation service."""
+    """Glossaries for the translate forms: the local store (GLOSSARY_DIR) plus
+    whatever the external translation service offers. Local entries win when a
+    name exists in both for the same language pair."""
     import httpx
 
-    base_url = current_app.config.get("TRANSLATION_SERVICE_URL", "").rstrip("/")
-    if not base_url:
-        return jsonify([])
-    api_key = current_app.config.get("TRANSLATION_SERVICE_API_KEY", "")
-    headers = {"X-API-Key": api_key} if api_key else {}
+    from kalanjiyam.utils.glossary import list_glossaries
+
     try:
-        with httpx.Client(timeout=5.0) as client:
-            resp = client.get(f"{base_url}/glossaries", headers=headers)
-        if resp.status_code == 200:
-            return jsonify(resp.json())
-        else:
-            current_app.logger.warning(
-                f"Translation service glossaries returned status {resp.status_code}: {resp.text}"
-            )
-            return jsonify([])
+        local = list_glossaries()
     except Exception as e:
-        current_app.logger.error(
-            f"Failed to fetch glossaries from translation service: {e}"
-        )
-        return jsonify([])
+        current_app.logger.error(f"Failed to list local glossaries: {e}")
+        local = []
+
+    remote = []
+    base_url = current_app.config.get("TRANSLATION_SERVICE_URL", "").rstrip("/")
+    if base_url:
+        api_key = current_app.config.get("TRANSLATION_SERVICE_API_KEY", "")
+        headers = {"X-API-Key": api_key} if api_key else {}
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                resp = client.get(f"{base_url}/glossaries", headers=headers)
+            if resp.status_code == 200 and isinstance(resp.json(), list):
+                remote = resp.json()
+            else:
+                current_app.logger.warning(
+                    f"Translation service glossaries returned status {resp.status_code}: {resp.text}"
+                )
+        except Exception as e:
+            current_app.logger.error(
+                f"Failed to fetch glossaries from translation service: {e}"
+            )
+
+    if not local:
+        return jsonify(remote)
+    seen = {
+        (g["name"], g["source_language_code"], g["target_language_code"]) for g in local
+    }
+    merged = local + [
+        g
+        for g in remote
+        if isinstance(g, dict)
+        and (g.get("name"), g.get("source_language_code"), g.get("target_language_code"))
+        not in seen
+    ]
+    return jsonify(merged)
 
 
 @api.route("/versions/<project_slug>/<page_slug>/", methods=["GET"])

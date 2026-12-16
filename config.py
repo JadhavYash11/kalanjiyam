@@ -292,6 +292,11 @@ class BaseConfig:
     TRANSLATION_SERVICE_API_KEY_2 = AI_SERVICE_API_KEY_2
     TRANSLATION_SERVICE_TIMEOUT = AI_SERVICE_TIMEOUT
 
+    #: Local glossaries (index.json + <src>-<tgt>/<name>.csv). Empty disables them.
+    GLOSSARY_DIR = _env("GLOSSARY_DIR", "")
+    #: Most glossary terms sent with one translation request.
+    GLOSSARY_MAX_TERMS = int(_env("GLOSSARY_MAX_TERMS", "40") or "40")
+
     BHARATGEN_TRANSLATION_API_URL = f"{AI_SERVICE_URL.rstrip('/')}/chat/completions"
     BHARATGEN_TRANSLATION_API_KEY = AI_SERVICE_API_KEY
     BHARATGEN_TRANSLATION_TIMEOUT = AI_SERVICE_TIMEOUT

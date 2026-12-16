@@ -2244,6 +2244,8 @@ export default () => ({
   },
 
   getGlossaryDisplayName(name) {
+    const entry = (this.allGlossaries || []).find(g => g.name === name && g.display_name);
+    if (entry) return entry.display_name;
     const lookup = {
       'agri': 'Agriculture',
       'mech': 'Mechanical',

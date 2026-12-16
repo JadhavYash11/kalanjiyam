@@ -170,7 +170,8 @@ class OpenAITranslateEngine(TranslationEngine):
             prompt = f"""Translate the following text from {source_lang} to {target_lang}. 
             Maintain the original formatting, line breaks, and structure.
             Only provide the translation, no explanations.
-            
+            {_glossary_prompt_block(kwargs)}
+
             Text to translate:
             {text}"""
             
@@ -584,6 +585,9 @@ class BharatGenTranslateEngine(TranslationEngine):
         user_content = f"Translate the following text from {source_name} to {target_name}:\n\n{text}"
         if kwargs.get("glossary"):
             user_content = f"Translate the following text from {source_name} to {target_name} using domain terms ({kwargs['glossary']}):\n\n{text}"
+        glossary_block = _glossary_prompt_block(kwargs)
+        if glossary_block:
+            system_content = f"{system_content}\n\n{glossary_block}"
 
         target_model = self.model_name
         if target_model in (
@@ -821,6 +825,9 @@ class LlmGemmaTranslateEngine(TranslationEngine):
             if kwargs.get("glossary")
             else ""
         )
+        glossary_block = _glossary_prompt_block(kwargs)
+        if glossary_block:
+            glossary_part = f"{glossary_part}\n{glossary_block}"
         prompt = (
             f"{_build_llm_translation_instructions(source_name, target_name)}\n"
             f"Translate the following text from {source_name} to {target_name}.{glossary_part}\n\n"
@@ -1399,6 +1406,40 @@ def _translate_remaining_source_spans(
         return translated_text
 
 
+def _apply_local_glossaries(text: str, source_lang: str, target_lang: str, kwargs: dict) -> dict:
+    """Resolve the selected glossaries: local ones become ``glossary_terms`` (the
+    entries found in ``text``); names the local store doesn't have stay in
+    ``glossary`` for the remote translation service."""
+    try:
+        from kalanjiyam.utils import glossary as glossary_store
+
+        local, remote = glossary_store.split_selection(kwargs.get("glossary"), source_lang, target_lang)
+        if not local:
+            return kwargs
+        try:
+            from flask import current_app
+            limit = int(current_app.config.get("GLOSSARY_MAX_TERMS", 40))
+        except RuntimeError:
+            limit = 40
+        terms = glossary_store.find_terms(text, source_lang, target_lang, local, limit=limit)
+        kwargs = dict(kwargs)
+        kwargs["glossary_terms"] = terms
+        kwargs["glossary"] = ", ".join(remote) or None
+        logging.info(
+            "Glossary: %d local glossaries, %d terms matched, remote=%s",
+            len(local), len(terms), kwargs["glossary"],
+        )
+    except Exception as e:  # never let glossary problems break translation
+        logging.warning(f"Local glossary lookup failed: {e}")
+    return kwargs
+
+
+def _glossary_prompt_block(kwargs: dict) -> str:
+    from kalanjiyam.utils.glossary import format_terms_for_prompt
+
+    return format_terms_for_prompt(kwargs.get("glossary_terms") or [])
+
+
 def translate_text(text: str, source_lang: str, target_lang: str, engine_name: str = 'indictrans3', **kwargs) -> TranslationResponse:
     """Convenience function to translate text using the specified engine.
     
@@ -1423,7 +1464,12 @@ def translate_text(text: str, source_lang: str, target_lang: str, engine_name: s
         # Protect <dnt> blocks and math equations
         protected_text, dnt_map = protect_dnt_and_math(text)
 
-        engine = TranslationEngineFactory.create(engine_name, **kwargs)
+        if kwargs.get("glossary") and "glossary_terms" not in kwargs:
+            kwargs = _apply_local_glossaries(protected_text, source_lang, target_lang, kwargs)
+
+        # Glossary arguments are per-request: engine constructors don't accept them.
+        engine_kwargs = {k: v for k, v in kwargs.items() if k not in ("glossary", "glossary_terms")}
+        engine = TranslationEngineFactory.create(engine_name, **engine_kwargs)
         response = engine.translate(protected_text, source_lang, target_lang, **kwargs)
 
         if response and response.translated_text:
