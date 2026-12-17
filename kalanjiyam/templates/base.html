@@ -7,6 +7,9 @@
     <meta name="description" content="{% block meta_description %}A breakthrough digital library platform powered by BharatGen. Preserve and study traditional heritage texts through collaborative proofing, digital preservation, and community-driven knowledge sharing.{% endblock %}">
     <meta name="keywords" content="{% block meta_keywords %}knowledge systems, digital library, traditional literature, manuscripts, palm-leaf manuscripts, spiritual knowledge, tamil literature, heritage texts, digital preservation, bharatgen{% endblock %}">
     <meta name="author" content="Kalanjiyam">
+    {% if sentry_browser_dsn %}
+    <meta name="sentry-dsn" content="{{ sentry_browser_dsn }}" data-environment="{{ sentry_environment }}">
+    {% endif %}
     <meta name="robots" content="{% block meta_robots %}index, follow{% endblock %}">
     <meta property="og:title" content="{% block og_title %}{{ self.title() }}{% endblock %}">
     <meta property="og:description" content="{{ self.meta_description() }}">

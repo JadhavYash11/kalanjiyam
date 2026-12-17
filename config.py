@@ -267,6 +267,12 @@ class BaseConfig:
     #: We use Sentry to get notifications about server errors.
     SENTRY_DSN = _env("SENTRY_DSN")
 
+    #: Sentry DSN for browser (JavaScript) errors. This is sent to every
+    #: visitor's browser, which Sentry DSNs are designed for. Prefer a separate
+    #: Sentry project so browser noise does not bury server alerts; if unset,
+    #: falls back to ``SENTRY_DSN``.
+    SENTRY_BROWSER_DSN = _env("SENTRY_BROWSER_DSN") or SENTRY_DSN
+
     #: OCR backend: ``local`` (in-process) or ``remote`` (OCR service API).
     OCR_BACKEND = _env("OCR_BACKEND", "remote")
 
