@@ -465,7 +465,7 @@ function copyInviteLink(inputId, btn) {
   function promptManual() {
     input.focus();
     input.select();
-    alert("{{ _('Press Ctrl+C (or Cmd+C) to copy link.') }}");
+    showToast("{{ _('Press Ctrl+C (or Cmd+C) to copy link.') }}", 'warning');
   }
 
   if (navigator.clipboard && window.isSecureContext) {

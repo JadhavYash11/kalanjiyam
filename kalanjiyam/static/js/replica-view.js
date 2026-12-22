@@ -396,7 +396,7 @@ export class ReplicaView {
       }
     } catch (err) {
       console.error(err);
-      alert('Failed to upload image: ' + err.message);
+      window.showToast('Failed to upload image: ' + err.message);
     }
   }
 

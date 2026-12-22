@@ -48,6 +48,7 @@
         document.cookie = "device_fingerprint=" + fp + "; expires=" + d.toUTCString() + "; path=/; SameSite=Lax";
       })();
     </script>
+    {% include 'include/toasts.html' %}
 </head>
 <body class="{% block body_class %}flex flex-col min-h-screen page-scrollable{% endblock %}">
     {% block body %}

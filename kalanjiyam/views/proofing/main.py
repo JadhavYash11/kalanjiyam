@@ -1967,6 +1967,7 @@ def create_project_status(task_id):
 
     info = r.info or {}
     error = None
+    generic_error = _l("Something went wrong while creating your project.")
     doc_type = "pdf"
     if isinstance(info, dict):
         doc_type = info.get("doc_type", "pdf")
@@ -1974,11 +1975,13 @@ def create_project_status(task_id):
     if isinstance(info, Exception):
         current = total = percent = 0
         slug = None
-        error = str(info)
+        # Our own validation errors are readable; anything else is internal detail,
+        # which the worker has already logged.
+        error = str(info) if type(info) is ValueError else generic_error
     elif r.status == "FAILURE":
         current = total = percent = 0
         slug = None
-        error = str(info) if info else "An error occurred during project creation."
+        error = generic_error
     else:
         current = info.get("current", 100)
         total = info.get("total", 100)

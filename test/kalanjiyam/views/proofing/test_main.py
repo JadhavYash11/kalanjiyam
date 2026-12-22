@@ -1354,3 +1354,27 @@ def test_create_project_batch_numbers_unnamed_files_past_conflicts(moderator_cli
         session = q.get_session()
         session.delete(session.query(db.Project).filter_by(slug="project-1").one())
         session.commit()
+
+
+def test_create_project_form_errors_are_toasts(moderator_client):
+    resp = _post_pdf(moderator_client, "")
+    assert b'["Please provide a title for your document or images."]' in resp.data
+    assert b'<template id="toast-error">' in resp.data
+    assert b"list-disc pl-5" not in resp.data
+
+
+def test_create_project_status_hides_internal_errors(client):
+    from unittest.mock import Mock, patch
+
+    cases = [
+        (RuntimeError("psycopg2 secret detail"), b"Something went wrong"),
+        (ValueError("Readable problem"), b"Readable problem"),
+    ]
+    for exc, expected in cases:
+        with patch(
+            "kalanjiyam.tasks.projects.create_project.AsyncResult",
+            return_value=Mock(info=exc, status="FAILURE"),
+        ):
+            resp = client.get("/proofing/status/some-task")
+        assert expected in resp.data
+        assert b"psycopg2" not in resp.data
