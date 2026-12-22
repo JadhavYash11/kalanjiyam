@@ -1,5 +1,7 @@
 /* globals Alpine, Sanscript */
 
+// Must be first so Sentry is listening before any other module runs.
+import './sentry';
 import { $ } from './core.ts';
 import Dictionary from './dictionary';
 import HamburgerButton from './hamburger-button';

@@ -635,13 +635,13 @@ function multiBatchApp() {
           this.activeTaskId = data.task_id || data.job_id;
           this.startPolling(data.job_id);
         } else {
-          alert(data.error || '{{ _("Failed to start batch processing.") }}');
+          showToast(data.error || '{{ _("Failed to start batch processing.") }}');
         }
       })
       .catch(err => {
         this.isSubmitting = false;
         console.error('Error starting batch:', err);
-        alert('{{ _("Network error starting batch processing.") }}');
+        showToast('{{ _("Network error starting batch processing.") }}');
       });
     },
 

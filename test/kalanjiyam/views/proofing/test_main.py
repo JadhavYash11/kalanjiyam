@@ -1231,3 +1231,150 @@ def test_create_project_simple_pdf_defaults_to_auto_detect(moderator_client):
         assert "pdf_extract_mode" not in batch_kwargs
         assert "pdf_extract_options" not in batch_kwargs
 
+
+
+def _post_pdf(client, title, filename="book.pdf"):
+    import io
+
+    return client.post(
+        "/proofing/create-project",
+        data={
+            "pdf_source": "local",
+            "local_title": title,
+            "license": "public",
+            "local_file": (io.BytesIO(b"%PDF-1.4 dummy"), filename),
+        },
+        content_type="multipart/form-data",
+    )
+
+
+def _assign_moderator_org():
+    import kalanjiyam.database as db
+    import kalanjiyam.queries as q
+
+    session = q.get_session()
+    user = session.query(db.User).filter_by(username="u-moderator").first()
+    user.organization_id = q.get_or_create_open_tenant().id
+    session.commit()
+
+
+def test_create_project_double_submit_queues_one_task(moderator_client):
+    """The project row does not exist yet, so only the claim can stop the second."""
+    from unittest.mock import Mock, patch
+
+    _assign_moderator_org()
+    with (
+        patch("kalanjiyam.utils.storage.LocalStorage.save") as mock_save,
+        patch("kalanjiyam.tasks.projects.create_project.delay") as mock_task,
+    ):
+        mock_task.return_value = Mock(id="mock-double", status="PENDING")
+        _post_pdf(moderator_client, "Double Submit")
+        resp = _post_pdf(moderator_client, "Double Submit")
+
+    assert b"is already being created" in resp.data
+    mock_task.assert_called_once()
+    # The second upload must not overwrite the file that the first task reads.
+    mock_save.assert_called_once()
+
+
+def test_create_project_releases_claim_if_not_queued(
+    moderator_client, slug_claim_store
+):
+    from unittest.mock import patch
+
+    import pytest
+
+    _assign_moderator_org()
+    with patch(
+        "kalanjiyam.utils.storage.LocalStorage.save", side_effect=OSError("disk full")
+    ):
+        with pytest.raises(OSError):
+            _post_pdf(moderator_client, "Failed Save")
+    assert slug_claim_store.data == {}
+
+
+def test_create_project_accepts_bare_pdf_filename(moderator_client):
+    from unittest.mock import Mock, patch
+
+    _assign_moderator_org()
+    with (
+        patch("kalanjiyam.utils.storage.LocalStorage.save"),
+        patch("kalanjiyam.tasks.projects.create_project.delay") as mock_task,
+    ):
+        mock_task.return_value = Mock(id="mock-bare", status="PENDING")
+        _post_pdf(moderator_client, "Bare Filename", filename=".pdf")
+    assert mock_task.call_args.kwargs["pdf_key"].endswith("source.pdf")
+
+
+def test_create_project_batch_numbers_unnamed_files_past_conflicts(moderator_client):
+    """Unnamed files take the next free number, whatever is holding the others."""
+    import io
+    from unittest.mock import Mock, patch
+
+    import kalanjiyam.database as db
+    import kalanjiyam.queries as q
+    from kalanjiyam.utils.slug_claims import claim_slug
+
+    _assign_moderator_org()
+    session = q.get_session()
+    board = db.Board(title="unnamed batch board")
+    session.add(board)
+    session.flush()
+    existing = db.Project(slug="project-1", display_title="Project 1")
+    existing.board_id = board.id
+    session.add(existing)
+    session.commit()
+    assert claim_slug("project-2")  # Another upload is creating this one.
+
+    try:
+        with (
+            patch("kalanjiyam.utils.storage.LocalStorage.save"),
+            patch(
+                "kalanjiyam.tasks.projects.create_batch_pdf_projects.apply_async"
+            ) as mock_task,
+        ):
+            mock_task.return_value = Mock(id="mock-unnamed", status="PENDING")
+            moderator_client.post(
+                "/proofing/create-project",
+                data={
+                    "pdf_source": "local",
+                    "license": "public",
+                    "local_file": [
+                        (io.BytesIO(b"%PDF-1.4 a"), ".pdf"),
+                        (io.BytesIO(b"%PDF-1.4 b"), "___.pdf"),
+                        (io.BytesIO(b"%PDF-1.4 c"), "Project 3.pdf"),
+                    ],
+                },
+                content_type="multipart/form-data",
+            )
+        data = mock_task.call_args.kwargs["kwargs"]["projects_data"]
+        assert [d["slug"] for d in data] == ["project-4", "project-5", "project-3"]
+        assert data[0]["display_title"] == "Project 4"
+    finally:
+        session = q.get_session()
+        session.delete(session.query(db.Project).filter_by(slug="project-1").one())
+        session.commit()
+
+
+def test_create_project_form_errors_are_toasts(moderator_client):
+    resp = _post_pdf(moderator_client, "")
+    assert b'["Please provide a title for your document or images."]' in resp.data
+    assert b'<template id="toast-error">' in resp.data
+    assert b"list-disc pl-5" not in resp.data
+
+
+def test_create_project_status_hides_internal_errors(client):
+    from unittest.mock import Mock, patch
+
+    cases = [
+        (RuntimeError("psycopg2 secret detail"), b"Something went wrong"),
+        (ValueError("Readable problem"), b"Readable problem"),
+    ]
+    for exc, expected in cases:
+        with patch(
+            "kalanjiyam.tasks.projects.create_project.AsyncResult",
+            return_value=Mock(info=exc, status="FAILURE"),
+        ):
+            resp = client.get("/proofing/status/some-task")
+        assert expected in resp.data
+        assert b"psycopg2" not in resp.data

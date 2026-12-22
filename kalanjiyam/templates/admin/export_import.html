@@ -219,7 +219,7 @@ function exportProject() {
   const select = document.getElementById('project-select');
   const slug = select ? select.value : '';
   if (!slug) {
-    alert('{{ _('Please select a project to export.') }}');
+    showToast('{{ _('Please select a project to export.') }}');
     return;
   }
   window.location.href = "{{ url_for('admin.export_project', project_slug='') }}" + slug;

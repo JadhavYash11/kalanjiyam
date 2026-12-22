@@ -232,7 +232,7 @@
         },
         submitForm(el) {
           if (this.sourceLang === this.targetLang) {
-            alert({{ _('Source and Target languages must be different.')|tojson }});
+            showToast({{ _('Source and Target languages must be different.')|tojson }});
           } else {
             el.submit();
           }

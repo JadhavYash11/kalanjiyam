@@ -64,7 +64,7 @@
         if (data.success) {
           this.fetchTasks();
         } else {
-          alert(data.error || '{{ _('Failed to cancel task') }}');
+          showToast(data.error || '{{ _('Failed to cancel task') }}');
         }
       })
       .catch(err => console.error('Error cancelling task:', err));

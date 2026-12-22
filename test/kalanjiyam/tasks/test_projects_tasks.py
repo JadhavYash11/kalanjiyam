@@ -445,3 +445,25 @@ def test_create_project_inner_skips_duplicate_pdf_extracted_on_race_retry(flask_
 
 
 
+def test_create_project_tasks_release_claims_on_failure(slug_claim_store):
+    from unittest.mock import patch
+
+    import pytest
+
+    from kalanjiyam.utils.slug_claims import claim_slug
+
+    common = {"app_environment": "testing", "creator_id": 1}
+    item = {"display_title": "Claimed Book", "slug": "claimed-book"}
+    cases = [
+        (projects.create_project, {"display_title": "Claimed Book"}),
+        (projects.create_batch_image_projects, {"projects_data": [item]}),
+        (projects.create_batch_pdf_projects, {"projects_data": [item]}),
+    ]
+    for task, kwargs in cases:
+        assert claim_slug("claimed-book")
+        assert not claim_slug("claimed-book")
+        inner = f"kalanjiyam.tasks.projects.{task.__name__.split(".")[-1]}_inner"
+        with patch(inner, side_effect=ValueError):
+            with pytest.raises(ValueError):
+                task.run(**common, **kwargs)
+        assert slug_claim_store.data == {}
