@@ -17,6 +17,7 @@ from kalanjiyam import queries as q
 from kalanjiyam.tasks import app
 from kalanjiyam.tasks.utils import CeleryTaskStatus, TaskStatus
 from kalanjiyam.utils.quotas import add_storage_usage_for_project
+from kalanjiyam.utils.slug_claims import release_slugs
 from kalanjiyam.utils.storage import Storage, get_storage, page_image_key
 from config import create_config_only_app
 
@@ -1159,21 +1160,24 @@ def create_project(
 ):
     """Split the given PDF, DOCX, or images into pages and register the project on the database."""
     task_status = CeleryTaskStatus(self)
-    return create_project_inner(
-        display_title=display_title,
-        pdf_key=pdf_key,
-        docx_key=docx_key,
-        image_keys=image_keys,
-        app_environment=app_environment,
-        creator_id=creator_id,
-        fingerprint_id=fingerprint_id,
-        task_status=task_status,
-        org_slug=org_slug,
-        folder=folder,
-        tags=tags,
-        pdf_extract_mode=pdf_extract_mode,
-        pdf_extract_options=pdf_extract_options,
-    )
+    try:
+        return create_project_inner(
+            display_title=display_title,
+            pdf_key=pdf_key,
+            docx_key=docx_key,
+            image_keys=image_keys,
+            app_environment=app_environment,
+            creator_id=creator_id,
+            fingerprint_id=fingerprint_id,
+            task_status=task_status,
+            org_slug=org_slug,
+            folder=folder,
+            tags=tags,
+            pdf_extract_mode=pdf_extract_mode,
+            pdf_extract_options=pdf_extract_options,
+        )
+    finally:
+        release_slugs([slugify(display_title) or "project"])
 
 
 def create_batch_image_projects_inner(
@@ -1239,16 +1243,19 @@ def create_batch_image_projects(
 ):
     """Celery task to create multiple separate 1-page projects from a batch of images."""
     task_status = CeleryTaskStatus(self)
-    return create_batch_image_projects_inner(
-        projects_data=projects_data,
-        app_environment=app_environment,
-        creator_id=creator_id,
-        fingerprint_id=fingerprint_id,
-        task_status=task_status,
-        org_slug=org_slug,
-        folder=folder,
-        tags=tags,
-    )
+    try:
+        return create_batch_image_projects_inner(
+            projects_data=projects_data,
+            app_environment=app_environment,
+            creator_id=creator_id,
+            fingerprint_id=fingerprint_id,
+            task_status=task_status,
+            org_slug=org_slug,
+            folder=folder,
+            tags=tags,
+        )
+    finally:
+        release_slugs([item.get("slug") for item in projects_data])
 
 
 def create_batch_pdf_projects_inner(
@@ -1322,18 +1329,21 @@ def create_batch_pdf_projects(
 ):
     """Celery task to batch process PDFs into separate projects."""
     task_status = CeleryTaskStatus(self)
-    return create_batch_pdf_projects_inner(
-        projects_data=projects_data,
-        app_environment=app_environment,
-        creator_id=creator_id,
-        fingerprint_id=fingerprint_id,
-        task_status=task_status,
-        org_slug=org_slug,
-        folder=folder,
-        tags=tags,
-        pdf_extract_mode=pdf_extract_mode,
-        pdf_extract_options=pdf_extract_options,
-    )
+    try:
+        return create_batch_pdf_projects_inner(
+            projects_data=projects_data,
+            app_environment=app_environment,
+            creator_id=creator_id,
+            fingerprint_id=fingerprint_id,
+            task_status=task_status,
+            org_slug=org_slug,
+            folder=folder,
+            tags=tags,
+            pdf_extract_mode=pdf_extract_mode,
+            pdf_extract_options=pdf_extract_options,
+        )
+    finally:
+        release_slugs([item.get("slug") for item in projects_data])
 
 
 @app.task(bind=True)

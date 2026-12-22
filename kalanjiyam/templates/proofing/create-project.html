@@ -739,6 +739,9 @@ function createProjectApp() {
 
       xhr.onload = () => {
         if (xhr.status === 200) {
+          // document.write() keeps this window, so this Alpine instance would also
+          // bind to the new page and every submit would be sent twice.
+          window.Alpine.deferMutations();
           document.open();
           document.write(xhr.responseText);
           document.close();
