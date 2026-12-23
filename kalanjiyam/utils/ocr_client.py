@@ -24,6 +24,25 @@ from kalanjiyam.utils.text_utils import normalize_unicode_text
 logger = logging.getLogger(__name__)
 
 
+class OcrRateLimitError(RuntimeError):
+    """The OCR service rejected the request with HTTP 429; safe to retry later."""
+
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _ocr_http_error(message: str, response) -> RuntimeError:
+    """Build the exception for a failed OCR response, typed if rate limited."""
+    if response.status_code != 429:
+        return RuntimeError(message)
+    try:
+        retry_after = float(response.headers.get("Retry-After"))
+    except (TypeError, ValueError):
+        retry_after = None
+    return OcrRateLimitError(message, retry_after=retry_after)
+
+
 def _box_from_item(item: dict) -> tuple[float, float, float, float, str] | None:
     """Parse one Surya/OCR box dict (x1/y1 keys or bbox array)."""
     text = str(normalize_unicode_text(item.get("text") or item.get("label") or ""))
@@ -829,7 +848,7 @@ def _run_ocr_chat_completions(
                     detail = err_json.get("detail") or err_json.get("error", {}).get("message") or res.text
                 except Exception:
                     detail = res.text
-                raise RuntimeError(f"OCR chat completion error ({res.status_code}): {detail}")
+                raise _ocr_http_error(f"OCR chat completion error ({res.status_code}): {detail}", res)
         # If the requested model is not permitted on this virtual key, fall back to gemma-4
         elif res.status_code == 403 and "key not allowed to access model" in str(detail).lower() and not _is_gemma_model_id(model_id):
             fallback_gemma = _resolve_gemma_ocr_model(clean_base)
@@ -851,9 +870,9 @@ def _run_ocr_chat_completions(
                 engine_name = "gemma_ocr"
                 model_id = fallback_gemma
             else:
-                raise RuntimeError(f"OCR chat completion error ({res.status_code}): {detail}")
+                raise _ocr_http_error(f"OCR chat completion error ({res.status_code}): {detail}", res)
         else:
-            raise RuntimeError(f"OCR chat completion error ({res.status_code}): {detail}")
+            raise _ocr_http_error(f"OCR chat completion error ({res.status_code}): {detail}", res)
 
     res_json = res.json()
     choices = res_json.get("choices") or []
@@ -1013,7 +1032,7 @@ def run_ocr_remote(file_path: Path, engine_name: str, language: str) -> OcrRespo
                     logger.warning("OCR service at %s failed with %s. Falling back to next endpoint...", base_url, err_msg)
                     last_exception = RuntimeError(err_msg)
                     continue
-                raise RuntimeError(err_msg)
+                raise _ocr_http_error(err_msg, response)
 
             try:
                 from kalanjiyam.utils.metrics import record_metric
