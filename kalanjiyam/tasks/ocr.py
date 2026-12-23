@@ -1,6 +1,7 @@
 """Background tasks for proofing projects."""
 
 import logging
+import random
 from datetime import datetime
 
 from celery import group
@@ -13,9 +14,30 @@ from kalanjiyam import queries as q
 from kalanjiyam.enums import SitePageStatus
 from kalanjiyam.tasks import app
 from kalanjiyam.utils.assets import get_page_image_filepath
+from kalanjiyam.utils.ocr_client import OcrRateLimitError
 from kalanjiyam.utils.ocr_persist import apply_ocr_to_page
 from kalanjiyam.utils.quotas import reserved_ocr_credit
 from kalanjiyam.utils.revisions import add_revision
+
+# The gateway caps tokens per minute, so a large book is expected to hit the
+# limit many times. Wait out at least one window, then back off up to 5 minutes;
+# 40 retries keeps a page alive for roughly 3 hours or more.
+RATE_LIMIT_MAX_RETRIES = 40
+RATE_LIMIT_BASE_DELAY = 60
+RATE_LIMIT_MAX_DELAY = 300
+
+
+def _retry_rate_limited(task, exc: OcrRateLimitError):
+    """Reschedule *task* after a 429, without holding a worker slot meanwhile."""
+    delay = exc.retry_after
+    if delay is None:
+        delay = RATE_LIMIT_BASE_DELAY * 2 ** min(task.request.retries, 3)
+    delay = min(max(delay, 1), RATE_LIMIT_MAX_DELAY)
+    # Jitter so that the pages of a book don't all come back at once.
+    countdown = delay + random.uniform(0, max(delay, RATE_LIMIT_BASE_DELAY) / 2)
+    raise task.retry(
+        exc=exc, countdown=countdown, max_retries=RATE_LIMIT_MAX_RETRIES
+    )
 
 
 def _record_batch_ocr_page_metrics(
@@ -357,16 +379,19 @@ def run_ocr_for_page(
     use_caption_naming: bool = False,
     user_id: int | None = None,
 ):
-    _run_ocr_for_page_inner(
-        app_env,
-        project_slug,
-        page_slug,
-        engine,
-        language,
-        force=force,
-        use_caption_naming=use_caption_naming,
-        user_id=user_id,
-    )
+    try:
+        _run_ocr_for_page_inner(
+            app_env,
+            project_slug,
+            page_slug,
+            engine,
+            language,
+            force=force,
+            use_caption_naming=use_caption_naming,
+            user_id=user_id,
+        )
+    except OcrRateLimitError as exc:
+        _retry_rate_limited(self, exc)
 
 
 def _get_unedited_pages(session, db_project, bot_user_id: int | None):
@@ -1019,21 +1044,24 @@ def run_enhanced_ocr_for_page(
     use_caption_naming: bool = False,
     user_id: int | None = None,
 ):
-    _run_enhanced_ocr_for_page_inner(
-        app_env,
-        project_slug,
-        page_slug,
-        engine,
-        profile,
-        language,
-        save_enhanced_images=save_enhanced_images,
-        line_segmentation=line_segmentation,
-        upscale=upscale,
-        upscale_factor=upscale_factor,
-        force=force,
-        use_caption_naming=use_caption_naming,
-        user_id=user_id,
-    )
+    try:
+        _run_enhanced_ocr_for_page_inner(
+            app_env,
+            project_slug,
+            page_slug,
+            engine,
+            profile,
+            language,
+            save_enhanced_images=save_enhanced_images,
+            line_segmentation=line_segmentation,
+            upscale=upscale,
+            upscale_factor=upscale_factor,
+            force=force,
+            use_caption_naming=use_caption_naming,
+            user_id=user_id,
+        )
+    except OcrRateLimitError as exc:
+        _retry_rate_limited(self, exc)
 
 
 def run_enhanced_ocr_for_project(
