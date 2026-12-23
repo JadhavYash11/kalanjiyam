@@ -1976,6 +1976,9 @@ def batch_ocr(slug):
                     "project_slug": slug,
                 }
                 redis_client.setex(task_key, 86400, json.dumps(task_info))
+                redis_client.setex(
+                    _ocr_task_info_key(task.id), 86400, json.dumps(task_info)
+                )
 
                 from kalanjiyam.utils.user_tasks import (
                     add_user_task,
@@ -2036,6 +2039,37 @@ def batch_ocr(slug):
     )
 
 
+def _ocr_task_info_key(task_id) -> str:
+    return f"ocr_task_info:{task_id}"
+
+
+def _get_ocr_task_info(task_id) -> dict:
+    """Return the engine/language/etc. a batch OCR job was started with.
+
+    Kept apart from the per-project ``ocr_task:<slug>`` key, which is deleted as
+    soon as the job ends while the status page goes on polling.
+    """
+    try:
+        raw = redis_client.get(_ocr_task_info_key(task_id))
+        return json.loads(raw) if raw else {}
+    except Exception as e:
+        LOG.warning(f"Error getting OCR task info from Redis: {e}")
+        return {}
+
+
+def _batch_ocr_group_status(current, total, failed_tasks, revoked_tasks):
+    """Status of a batch OCR group; it only fails once every page has finished."""
+    if not total:
+        return None
+    if current == total:
+        return "SUCCESS"
+    if failed_tasks and current + failed_tasks + revoked_tasks >= total:
+        return "FAILURE"
+    if revoked_tasks:
+        return "CANCELLED"
+    return "PROGRESS"
+
+
 def _clear_ocr_task_from_redis(task_id):
     """Clear OCR task from Redis when it completes or fails."""
     try:
@@ -2072,17 +2106,9 @@ def batch_ocr_status(task_id):
     # Get task info from Redis to include engine and language
     engine = "google"
     language = "auto"
-    try:
-        for key in redis_client.scan_iter(match="ocr_task:*"):
-            task_info = redis_client.get(key)
-            if task_info:
-                task_data = json.loads(task_info)
-                if task_data.get("task_id") == task_id:
-                    engine = task_data.get("engine", "google")
-                    language = task_data.get("language") or "auto"
-                    break
-    except Exception as e:
-        LOG.warning(f"Error getting OCR task info from Redis: {e}")
+    task_data = _get_ocr_task_info(task_id)
+    engine = task_data.get("engine") or engine
+    language = task_data.get("language") or language
 
     from kalanjiyam.utils.ocr_types import REVERSE_ENGINE_MAP
 
@@ -2096,25 +2122,15 @@ def batch_ocr_status(task_id):
 
         # Check if any tasks are actively being processed
         active_tasks = sum(1 for result in r.results if result.state == "STARTED")
-        pending_tasks = sum(1 for result in r.results if result.state == "PENDING")
+        pending_tasks = sum(
+            1 for result in r.results if result.state in ("PENDING", "RETRY")
+        )
         failed_tasks = sum(1 for result in r.results if result.failed())
         revoked_tasks = sum(1 for result in r.results if result.state == "REVOKED")
 
-        status = None
-        if total:
-            if current == total:
-                status = "SUCCESS"
-                # Clear the task from Redis when complete
-                _clear_ocr_task_from_redis(task_id)
-            elif failed_tasks > 0:
-                status = "FAILURE"
-                # Clear the task from Redis when failed
-                _clear_ocr_task_from_redis(task_id)
-            elif revoked_tasks > 0:
-                status = "CANCELLED"
-                _clear_ocr_task_from_redis(task_id)
-            else:
-                status = "PROGRESS"
+        status = _batch_ocr_group_status(current, total, failed_tasks, revoked_tasks)
+        if status in ("SUCCESS", "FAILURE", "CANCELLED"):
+            _clear_ocr_task_from_redis(task_id)
 
         data = {
             "status": status,
@@ -2346,6 +2362,9 @@ def batch_enhanced_ocr(slug):
                     "project_slug": slug,
                 }
                 redis_client.setex(task_key, 86400, json.dumps(task_info))
+                redis_client.setex(
+                    _ocr_task_info_key(task.id), 86400, json.dumps(task_info)
+                )
 
                 from kalanjiyam.utils.user_tasks import (
                     add_user_task,
@@ -2442,18 +2461,10 @@ def batch_enhanced_ocr_status(task_id):
     engine = "dots_ocr"
     profile = "hybrid_binarization"
     language = "auto"
-    try:
-        for key in redis_client.scan_iter(match="enhanced_ocr_task:*"):
-            task_info = redis_client.get(key)
-            if task_info:
-                task_data = json.loads(task_info)
-                if task_data.get("task_id") == task_id:
-                    engine = task_data.get("engine", "dots_ocr")
-                    profile = task_data.get("profile", "hybrid_binarization")
-                    language = task_data.get("language") or "auto"
-                    break
-    except Exception as e:
-        LOG.warning(f"Error getting Enhanced OCR task info from Redis: {e}")
+    task_data = _get_ocr_task_info(task_id)
+    engine = task_data.get("engine") or engine
+    profile = task_data.get("profile") or profile
+    language = task_data.get("language") or language
 
     from kalanjiyam.utils.ocr_types import REVERSE_ENGINE_MAP
 
@@ -2466,23 +2477,15 @@ def batch_enhanced_ocr_status(task_id):
         percent = (current / total * 100) if total > 0 else 0
 
         active_tasks = sum(1 for result in r.results if result.state == "STARTED")
-        pending_tasks = sum(1 for result in r.results if result.state == "PENDING")
+        pending_tasks = sum(
+            1 for result in r.results if result.state in ("PENDING", "RETRY")
+        )
         failed_tasks = sum(1 for result in r.results if result.failed())
         revoked_tasks = sum(1 for result in r.results if result.state == "REVOKED")
 
-        status = None
-        if total:
-            if current == total:
-                status = "SUCCESS"
-                _clear_enhanced_ocr_task_from_redis(task_id)
-            elif failed_tasks > 0:
-                status = "FAILURE"
-                _clear_enhanced_ocr_task_from_redis(task_id)
-            elif revoked_tasks > 0:
-                status = "CANCELLED"
-                _clear_enhanced_ocr_task_from_redis(task_id)
-            else:
-                status = "PROGRESS"
+        status = _batch_ocr_group_status(current, total, failed_tasks, revoked_tasks)
+        if status in ("SUCCESS", "FAILURE", "CANCELLED"):
+            _clear_enhanced_ocr_task_from_redis(task_id)
 
         data = {
             "status": status,
