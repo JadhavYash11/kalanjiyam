@@ -328,6 +328,11 @@ export default () => ({
       name: 'Indic OCR',
       languages: [],
       supportsBilingual: false
+    },
+    '7': {
+      name: 'Patram 1.5',
+      languages: [],
+      supportsBilingual: false
     }
   },
 
@@ -479,7 +484,11 @@ export default () => ({
         "sanskrit-manuscript": "4",
         "dots_ocr": "5",
         "dots-ocr": "5",
+        "patram": "7",
+        "patram-1.5": "7",
+        "patram_1_5": "7",
         "5": "5",
+        "7": "7",
         "12": "5",
         "13": "1",
         "14": "2",
@@ -526,7 +535,11 @@ export default () => ({
         "sanskrit-manuscript": "4",
         "dots_ocr": "5",
         "dots-ocr": "5",
+        "patram": "7",
+        "patram-1.5": "7",
+        "patram_1_5": "7",
         "5": "5",
+        "7": "7",
         "12": "5",
         "13": "1",
         "14": "2",
@@ -1700,6 +1713,7 @@ export default () => ({
       '3': 'chandra',
       '4': 'tesseract_manuscript',
       '5': 'dots_ocr',
+      '7': 'patram',
       // Legacy backwards-compatible numeric mappings
       '6': 'chandra',
       '11': 'tesseract_manuscript',
@@ -1922,7 +1936,11 @@ export default () => ({
       "sanskrit-manuscript": "4",
       "dots_ocr": "5",
       "dots-ocr": "5",
+      "patram": "7",
+      "patram-1.5": "7",
+      "patram_1_5": "7",
       "5": "5",
+      "7": "7",
       "12": "5",
       // Legacy numeric lookups mapped to new numbers
       "13": "1",

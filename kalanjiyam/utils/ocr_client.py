@@ -17,7 +17,7 @@ from kalanjiyam.utils.ocr_types import (
     calculate_p05_confidence,
     engine_for_service,
     normalize_service_engine,
-    post_process,
+    post_process_keep_tables,
 )
 from kalanjiyam.utils.text_utils import normalize_unicode_text
 
@@ -204,6 +204,7 @@ def _get_ocr_service_targets() -> list[tuple[str, str]]:
 _LITELLM_LIVE_CACHE: dict[str, tuple[float, set[str] | None]] = {}
 _AVAILABLE_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
 _RESOLVED_GEMMA_OCR_MODEL: dict[str, str] = {}
+_RESOLVED_PATRAM_MODEL: dict[str, str] = {}
 _LITELLM_CACHE_TTL = 60.0
 
 
@@ -233,6 +234,40 @@ def _resolve_gemma_ocr_model(clean_base: str) -> str:
         if cached and (time.monotonic() - cached[0]) < _LITELLM_CACHE_TTL:
             return _pick_gemma_model_id(cached[1])
     return "gemma-4"
+
+
+def _pick_patram_model_id(raw_ids: list[str]) -> str | None:
+    """Return the id the gateway uses for Patram, preferring the short alias."""
+    if "patram" in raw_ids:
+        return "patram"
+    return next((mid for mid in raw_ids if normalize_service_engine(mid) == "patram"), None)
+
+
+def _resolve_patram_model(clean_base: str) -> str:
+    """Return the Patram model id already discovered for this gateway, if any."""
+    import os
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        if clean_base in _RESOLVED_PATRAM_MODEL:
+            return _RESOLVED_PATRAM_MODEL[clean_base]
+        cached = _AVAILABLE_MODELS_CACHE.get(clean_base)
+        if cached and (time.monotonic() - cached[0]) < _LITELLM_CACHE_TTL:
+            return _pick_patram_model_id(cached[1]) or "patram"
+    return "patram"
+
+
+def _discover_patram_model(clean_base: str, headers: dict) -> str | None:
+    """Ask the gateway which id it serves Patram under."""
+    try:
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
+            res = client.get(f"{clean_base}/v1/models", headers=headers)
+        if res.status_code != 200:
+            return None
+        data = res.json().get("data", [])
+        return _pick_patram_model_id([str(m.get("id") or "") for m in data if isinstance(m, dict)])
+    except Exception as ex:
+        logger.warning("Could not list models at %s: %s", clean_base, ex)
+        return None
 
 
 def _get_litellm_live_models(
@@ -726,6 +761,14 @@ def _build_ocr_prompt(model_id: str) -> str:
             "Represent fill-in blanks and signature lines with underscores (____) rather than omitting them or using <hr>. "
             "Output ONLY the HTML layout blocks."
         )
+    if model_id == "patram":
+        return (
+            "Perform optical character recognition (OCR) on this image. Detect all text blocks, tables, and visual elements (figures/pictures/images/charts/diagrams). "
+            f"Extract all text verbatim. {_OCR_STRUCTURE_AND_FORMS_RULES} "
+            "Output as a JSON array of objects with keys: \"type\" (paragraph, heading, table, or figure), "
+            "\"bbox\" ([xmin, ymin, xmax, ymax] in 0-1000 normalized scale), and \"text\" (leave empty for figures/images). "
+            "Output ONLY valid JSON without any markdown formatting or commentary."
+        )
     if model_id == "dots-ocr":
         return (
             "Please output the layout information from the PDF image, including each layout element's bbox, its category, and the corresponding text content within the bbox. \n"
@@ -785,10 +828,12 @@ def _run_ocr_chat_completions(
         model_id = _resolve_gemma_ocr_model(clean_base)
     elif norm == "dots_ocr":
         model_id = "dots-ocr"
+    elif norm == "patram":
+        model_id = _resolve_patram_model(clean_base)
     else:
         model_id = engine_name.replace("_", "-")
 
-    ocr_prompt = _build_ocr_prompt(model_id)
+    ocr_prompt = _build_ocr_prompt("patram" if norm == "patram" else model_id)
 
     chat_url = f"{clean_base}/v1/chat/completions"
     chat_headers = dict(headers)
@@ -849,6 +894,22 @@ def _run_ocr_chat_completions(
                 except Exception:
                     detail = res.text
                 raise _ocr_http_error(f"OCR chat completion error ({res.status_code}): {detail}", res)
+        # Gateways may expose Patram only under its full name (e.g. bharatgenai/patram1.5-7b).
+        # Look the id up and retry once.
+        elif res.status_code == 404 and norm == "patram" and "model" in str(detail).lower():
+            import os
+
+            served_id = _discover_patram_model(clean_base, headers)
+            if not served_id or served_id == model_id:
+                raise _ocr_http_error(f"OCR chat completion error ({res.status_code}): {detail}", res)
+            logger.warning("OCR model %s returned 404 (%s). Retrying with %s...", model_id, detail, served_id)
+            model_id = served_id
+            with httpx.Client(timeout=timeout, trust_env=False) as client:
+                res = client.post(chat_url, headers=chat_headers, json={**chat_payload, "model": model_id})
+            if res.status_code >= 400:
+                raise _ocr_http_error(f"OCR chat completion error ({res.status_code}): {res.text}", res)
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                _RESOLVED_PATRAM_MODEL[clean_base] = model_id
         # If the requested model is not permitted on this virtual key, fall back to gemma-4
         elif res.status_code == 403 and "key not allowed to access model" in str(detail).lower() and not _is_gemma_model_id(model_id):
             fallback_gemma = _resolve_gemma_ocr_model(clean_base)
@@ -913,6 +974,13 @@ def _run_ocr_chat_completions(
                 except Exception:
                     extracted_text = inner
 
+        # Strip outer markdown code fence first, so fenced JSON is still unpacked below
+        trimmed = extracted_text.strip()
+        if trimmed.startswith("```") and trimmed.endswith("```"):
+            fence_lines = trimmed.splitlines()
+            if len(fence_lines) >= 2 and fence_lines[0].startswith("```") and fence_lines[-1].strip() == "```":
+                extracted_text = "\n".join(fence_lines[1:-1]).strip()
+
         # Unpack JSON array of blocks [{"text_content": ...}] or [{"text": ...}] if returned as JSON
         trimmed = extracted_text.strip()
         if trimmed.startswith("[") and trimmed.endswith("]"):
@@ -927,7 +995,7 @@ def _run_ocr_chat_completions(
 
     from kalanjiyam.utils.translation_engine import clean_translation_preambles
     extracted_text = clean_translation_preambles(extracted_text) if extracted_text else ""
-    extracted_text = post_process(extracted_text)
+    extracted_text = post_process_keep_tables(extracted_text)
 
     try:
         from kalanjiyam.utils.metrics import record_metric
@@ -1083,7 +1151,13 @@ def run_ocr_remote(file_path: Path, engine_name: str, language: str) -> OcrRespo
                         boxes = p_boxes
                         text = clean_t
                 elif text.strip().startswith("[") or text.strip().startswith("{"):
-                    p_blocks, p_boxes, clean_t = _parse_vlm_json_blocks(text, pw, ph)
+                    p_blocks, p_boxes, clean_t = _parse_vlm_json_blocks(
+                        text,
+                        pw,
+                        ph,
+                        # Patram emits x-first boxes; other engines are auto-detected
+                        is_ymin_first=False if normalize_service_engine(engine_name) == "patram" else None,
+                    )
                     if p_blocks:
                         blocks = p_blocks
                         boxes = p_boxes
