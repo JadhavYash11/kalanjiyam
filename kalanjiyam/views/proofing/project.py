@@ -1139,6 +1139,31 @@ def delete_project(slug):
     return redirect(url_for("proofing.project.edit", slug=slug))
 
 
+def _select_pages(project_):
+    """Apply the optional ``pages`` query parameter (e.g. ``1-22``) to a project.
+
+    Aborts with a 400 if the range is invalid.
+
+    :return: the selected pages, their ``(start, end)`` bounds (``None`` if no
+        range was given), and a suffix to use in download filenames.
+    """
+    pages = list(project_.pages)
+    try:
+        bounds = project_utils.parse_page_range(request.args.get("pages"), len(pages))
+    except ValueError:
+        flask_abort(
+            400,
+            description=_l(
+                "Invalid page range. Enter a range between 1 and %(total)s, e.g. 1 - 22.",
+                total=len(pages),
+            ),
+        )
+    if bounds is None:
+        return pages, None, ""
+    start, end = bounds
+    return pages[start - 1 : end], bounds, f"-pages-{start}-{end}"
+
+
 @bp.route("/<slug>/download/")
 def download(slug):
     """Download the project in various output formats."""
@@ -1161,11 +1186,12 @@ def download_as_text(slug):
     project_ = q.project(slug)
     if project_ is None:
         abort(404)
+    pages, _, _ = _select_pages(project_)
 
     from kalanjiyam.utils.proofing_utils import get_main_revision
 
     content_blobs = []
-    for p in project_.pages:
+    for p in pages:
         rev = get_main_revision(p)
         content_blobs.append(proofing_utils.revision_plain_content(rev) if rev else "")
 
@@ -1186,6 +1212,7 @@ def download_as_xml(slug):
     project_ = q.project(slug)
     if project_ is None:
         abort(404)
+    pages, bounds, _ = _select_pages(project_)
 
     project_meta = {
         "title": project_.display_title,
@@ -1198,6 +1225,7 @@ def download_as_xml(slug):
     from kalanjiyam.utils.document_storage import load_revision_document as _load_doc
     from kalanjiyam.utils.proofing_utils import get_main_revision
 
+    first_page = bounds[0] if bounds else 1
     has_blocks = any(
         (
             lambda rev: (
@@ -1206,16 +1234,20 @@ def download_as_xml(slug):
                 and _load_doc(rev)
             )
         )(get_main_revision(p))
-        for p in project_.pages
+        for p in pages
     )
     if has_blocks:
-        xml_blob = proofing_utils.documents_to_tei_xml(project_meta, project_.pages)
+        xml_blob = proofing_utils.documents_to_tei_xml(
+            project_meta, pages, first_page=first_page
+        )
     else:
         content_blobs = []
-        for p in project_.pages:
+        for p in pages:
             rev = get_main_revision(p)
             content_blobs.append(rev.content if rev else "")
-        xml_blob = proofing_utils.to_tei_xml(project_meta, content_blobs)
+        xml_blob = proofing_utils.to_tei_xml(
+            project_meta, content_blobs, first_page=first_page
+        )
 
     response = make_response(xml_blob, 200)
     response.mimetype = "text/xml"
@@ -1228,12 +1260,13 @@ def download_as_json(slug):
     project_ = q.project(slug)
     if project_ is None:
         abort(404)
+    pages, _, suffix = _select_pages(project_)
 
-    blob = proofing_utils.documents_to_json_bundle(project_, project_.pages)
+    blob = proofing_utils.documents_to_json_bundle(project_, pages)
     response = make_response(blob, 200)
     response.mimetype = "application/json"
     response.headers["Content-Disposition"] = (
-        f'attachment; filename="{slug}-documents.json"'
+        f'attachment; filename="{slug}{suffix}-documents.json"'
     )
     return response
 
@@ -1244,12 +1277,13 @@ def download_as_html(slug):
     project_ = q.project(slug)
     if project_ is None:
         abort(404)
+    pages, _, suffix = _select_pages(project_)
 
-    blob = proofing_utils.documents_to_html_zip(project_, project_.pages, replica=True)
+    blob = proofing_utils.documents_to_html_zip(project_, pages, replica=True)
     response = make_response(blob, 200)
     response.mimetype = "application/zip"
     response.headers["Content-Disposition"] = (
-        f'attachment; filename="{slug}-replica.zip"'
+        f'attachment; filename="{slug}{suffix}-replica.zip"'
     )
     return response
 
@@ -1260,13 +1294,14 @@ def download_as_docx(slug):
     project_ = q.project(slug)
     if project_ is None:
         abort(404)
+    pages, _, suffix = _select_pages(project_)
 
-    blob = proofing_utils.documents_to_docx(project_.pages)
+    blob = proofing_utils.documents_to_docx(pages)
     response = make_response(blob, 200)
     response.mimetype = (
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     )
-    response.headers["Content-Disposition"] = f'attachment; filename="{slug}.docx"'
+    response.headers["Content-Disposition"] = f'attachment; filename="{slug}{suffix}.docx"'
     return response
 
 
@@ -1277,12 +1312,13 @@ def download_as_pdf(slug):
     project_ = q.project(slug)
     if project_ is None:
         abort(404)
+    pages, _, suffix = _select_pages(project_)
 
-    blob = proofing_utils.documents_to_pdf(project_, project_.pages)
+    blob = proofing_utils.documents_to_pdf(project_, pages)
     response = make_response(blob, 200)
     response.mimetype = "application/pdf"
     response.headers["Content-Disposition"] = (
-        f'attachment; filename="{slug}-replica.pdf"'
+        f'attachment; filename="{slug}{suffix}-replica.pdf"'
     )
     return response
 
