@@ -966,3 +966,17 @@ def test_html_table_blocks_still_get_dandas(flask_app, tmp_path):
         )
     content = PageDocument.from_ocr_response(res).blocks[0].content
     assert content == "<table><tr><td>रामः । सीता ॥</td></tr></table>"
+
+
+def test_chat_ocr_retries_without_logprobs_when_unsupported(flask_app, tmp_path):
+    unsupported = _fake_response(400, {"error": {"message": "bad"}}, text="logprobs not supported")
+    with flask_app.app_context():
+        res, client = _run_patram(
+            flask_app,
+            tmp_path,
+            [_fake_response(404), unsupported, _fake_chat(_PATRAM_TABLE_JSON)],
+        )
+    assert "logprobs" not in client.post.call_args_list[2][1]["json"]
+    assert res.page_confidence is None
+    assert res.p05 is None
+    assert res.blocks[0]["confidence"] is None

@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 from flask import current_app
 
+from kalanjiyam.utils.ocr_confidence import score_chat_output
 from kalanjiyam.utils.ocr_types import (
     SUPPORTED_ENGINES,
     OcrResponse,
@@ -551,7 +552,7 @@ def _parse_chandra_html(
                 "bbox": bbox,
                 "reading_order": i + 1,
                 "content": content,
-                "confidence": 1.0,
+                "confidence": None,
             }
             if caption_val:
                 block_entry["caption"] = caption_val
@@ -718,7 +719,7 @@ def _parse_vlm_json_blocks(
             "bbox": bbox,
             "reading_order": i + 1,
             "content": content,
-            "confidence": 1.0,
+            "confidence": None,
         })
         boxes.append((float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]), content))
         if content:
@@ -852,10 +853,16 @@ def _run_ocr_chat_completions(
         ],
         "max_tokens": 8192,
         "temperature": 0.0,
+        # Token probabilities are the only confidence signal a vision LLM has
+        "logprobs": True,
     }
 
     with httpx.Client(timeout=timeout, trust_env=False) as client:
         res = client.post(chat_url, headers=chat_headers, json=chat_payload)
+        if res.status_code in (400, 422) and "logprob" in str(res.text).lower():
+            logger.info("%s does not support logprobs; running OCR without confidence", clean_base)
+            chat_payload.pop("logprobs")
+            res = client.post(chat_url, headers=chat_headers, json=chat_payload)
 
     latency_ms = round((time.time() - start_time) * 1000, 2)
     if res.status_code >= 400:
@@ -941,6 +948,7 @@ def _run_ocr_chat_completions(
     if choices and isinstance(choices, list):
         msg = choices[0].get("message") or {}
         extracted_text = msg.get("content") or ""
+    raw_output = extracted_text
 
     parsed_blocks, parsed_boxes, clean_text = _parse_chandra_html(extracted_text, page_width, page_height)
     if not parsed_blocks:
@@ -951,6 +959,14 @@ def _run_ocr_chat_completions(
             is_ymin_first=_is_gemma_model_id(model_id),
             is_pixel_coords=(model_id == "dots-ocr"),
         )
+
+    page_confidence = None
+    try:
+        page_confidence = score_chat_output(
+            raw_output, parsed_blocks, choices[0].get("logprobs") if choices else None
+        )
+    except Exception:
+        logger.warning("Could not score OCR output from %s", model_id, exc_info=True)
 
     if parsed_blocks:
         extracted_text = clean_text
@@ -1020,10 +1036,10 @@ def _run_ocr_chat_completions(
         source_type="scan",
         coordinate_space="pixel",
         model={"name": model_id, "version": "vllm"},
-        page_confidence=1.0 if parsed_blocks else None,
+        page_confidence=page_confidence,
         contract_version="2.2",
         engine=engine_name,
-        p05=None,
+        p05=calculate_p05_confidence(parsed_blocks, page_confidence),
         blocks_count=len(parsed_blocks) if parsed_blocks else len(parsed_boxes),
         chars_count=len(extracted_text),
         engine_latency_ms=latency_ms,

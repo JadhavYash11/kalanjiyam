@@ -53,6 +53,7 @@ from kalanjiyam.utils import archival_description as ad
 from kalanjiyam.utils import archival_taxonomy as at
 from kalanjiyam.utils import project_metadata as pm
 from kalanjiyam.utils import project_utils, proofing_utils
+from kalanjiyam.utils.ocr_confidence import project_confidence
 from kalanjiyam.utils.ocr_types import SUPPORTED_ENGINES
 from kalanjiyam.utils.revisions import add_revision
 from kalanjiyam.utils.translation_engine import (
@@ -387,6 +388,7 @@ def summary(slug):
     return render_template(
         "proofing/projects/summary.html",
         project=project_,
+        ocr_confidence=project_confidence(session, project_.id),
         pages=zip(page_titles, project_.pages),
         page_issues_map=page_issues_map,
         recent_revisions=recent_revisions,
