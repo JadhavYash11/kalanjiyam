@@ -11,6 +11,7 @@
     x-show="layoutMode === 'grid'"
     x-cloak
     href="{{ url_for('proofing.project.summary', slug=p.slug) }}"
+    @click="recordRecent({ slug: {{ p.slug|tojson|forceescape }}, title: {{ p.display_title|tojson|forceescape }}, count: {{ count }}, url: {{ url_for('proofing.project.summary', slug=p.slug)|tojson|forceescape }}, thumbUrl: {{ url_for('proofing.project_thumbnail', project_slug=p.slug)|tojson|forceescape }} })"
     class="relative w-full h-48 mb-3 rounded-xl bg-slate-50 border border-slate-100 overflow-hidden flex items-center justify-center shrink-0"
     x-data="{
       state: 'idle',
@@ -273,6 +274,7 @@
         href="{{ url_for('proofing.project.summary', slug=p.slug) }}"
         @focus="openNow()"
         @blur="scheduleClose()"
+        @click="recordRecent({ slug: {{ p.slug|tojson|forceescape }}, title: {{ p.display_title|tojson|forceescape }}, count: {{ count }}, url: {{ url_for('proofing.project.summary', slug=p.slug)|tojson|forceescape }}, thumbUrl: {{ url_for('proofing.project_thumbnail', project_slug=p.slug)|tojson|forceescape }} })"
         class="font-bold text-slate-900 group-hover:text-royalblue transition-colors text-sm sm:text-base line-clamp-1 leading-snug"
         title="{{ p.display_title }}"
       >
@@ -379,10 +381,25 @@
       </div>
     </div>
 
-    <!-- Actions: Open Button & 3-Dots Menu -->
+    <!-- Actions: Pin Button, Open Button & 3-Dots Menu -->
     <div class="flex items-center gap-1.5">
+      <button
+        type="button"
+        @click.stop="togglePin({ slug: {{ p.slug|tojson|forceescape }}, title: {{ p.display_title|tojson|forceescape }}, count: {{ count }}, url: {{ url_for('proofing.project.summary', slug=p.slug)|tojson|forceescape }}, thumbUrl: {{ url_for('proofing.project_thumbnail', project_slug=p.slug)|tojson|forceescape }} })"
+        class="p-1.5 rounded-xl transition-colors cursor-pointer shrink-0"
+        :class="isPinned({{ p.slug|tojson|forceescape }}) ? 'text-amber-500 bg-amber-50 hover:bg-amber-100' : 'text-slate-300 hover:text-amber-500 hover:bg-slate-100'"
+        :title="isPinned({{ p.slug|tojson|forceescape }}) ? '{{ _('Unpin project') }}' : '{{ _('Pin project') }}'"
+        :aria-label="isPinned({{ p.slug|tojson|forceescape }}) ? '{{ _('Unpin project') }}' : '{{ _('Pin project') }}'"
+        :aria-pressed="isPinned({{ p.slug|tojson|forceescape }}).toString()"
+      >
+        <svg class="w-4 h-4" :fill="isPinned({{ p.slug|tojson|forceescape }}) ? 'currentColor' : 'none'" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"></path>
+        </svg>
+      </button>
+
       <a
         href="{{ url_for('proofing.project.summary', slug=p.slug) }}"
+        @click="recordRecent({ slug: {{ p.slug|tojson|forceescape }}, title: {{ p.display_title|tojson|forceescape }}, count: {{ count }}, url: {{ url_for('proofing.project.summary', slug=p.slug)|tojson|forceescape }}, thumbUrl: {{ url_for('proofing.project_thumbnail', project_slug=p.slug)|tojson|forceescape }} })"
         class="inline-flex items-center gap-1 px-3 py-1.5 bg-royalblue hover:bg-blue-600 text-white text-xs font-bold rounded-xl transition-all shadow-xs shrink-0"
       >
         <span>{{ _('Open') }}</span>
