@@ -195,18 +195,58 @@
         {% endif %}
       </h3>
 
-      <span id="loaded-items-count" class="text-[11px] font-semibold text-slate-400">
-        <template x-if="loadedProjectsCount > 0 && totalProjectsCount > 0 && loadedProjectsCount < totalProjectsCount">
-          <span x-text="'{{ _('Showing') }} ' + loadedProjectsCount + ' {{ _('of') }} ' + totalProjectsCount"></span>
-        </template>
-        <template x-if="!loadedProjectsCount || loadedProjectsCount >= totalProjectsCount">
-          <span x-text="totalProjectsCount + ' ' + (totalProjectsCount === 1 ? '{{ _('item') }}' : '{{ _('items') }}')">{{ ngettext('%(num)d item', '%(num)d items', total_projects) }}</span>
-        </template>
-      </span>
+      <div class="flex items-center gap-2.5">
+        <span id="loaded-items-count" class="text-[11px] font-semibold text-slate-400">
+          <template x-if="loadedProjectsCount > 0 && totalProjectsCount > 0 && loadedProjectsCount < totalProjectsCount">
+            <span x-text="'{{ _('Showing') }} ' + loadedProjectsCount + ' {{ _('of') }} ' + totalProjectsCount"></span>
+          </template>
+          <template x-if="!loadedProjectsCount || loadedProjectsCount >= totalProjectsCount">
+            <span x-text="totalProjectsCount + ' ' + (totalProjectsCount === 1 ? '{{ _('item') }}' : '{{ _('items') }}')">{{ ngettext('%(num)d item', '%(num)d items', total_projects) }}</span>
+          </template>
+        </span>
+
+        <!-- List / Grid View Toggle -->
+        <div
+          class="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200/80"
+          role="group"
+          aria-label="{{ _('Switch layout view') }}"
+        >
+          <button
+            type="button"
+            @click="setLayoutMode('list')"
+            :aria-pressed="(layoutMode === 'list').toString()"
+            :class="layoutMode === 'list' ? 'bg-white text-royalblue shadow-xs' : 'text-slate-500 hover:text-slate-700'"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg transition-all cursor-pointer"
+            title="{{ _('List view') }}"
+            aria-label="{{ _('List view') }}"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+            </svg>
+          </button>
+          <button
+            type="button"
+            @click="setLayoutMode('grid')"
+            :aria-pressed="(layoutMode === 'grid').toString()"
+            :class="layoutMode === 'grid' ? 'bg-white text-royalblue shadow-xs' : 'text-slate-500 hover:text-slate-700'"
+            class="inline-flex items-center justify-center w-7 h-7 rounded-lg transition-all cursor-pointer"
+            title="{{ _('Grid view') }}"
+            aria-label="{{ _('Grid view') }}"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
     </div>
 
-    <!-- Horizontal Minimal Rows -->
-    <div id="projects-list-items" class="space-y-2">
+    <!-- Projects Container (switches cleanly between List and Grid) -->
+    <div
+      id="projects-list-items"
+      class="space-y-2"
+      :class="layoutMode === 'grid' ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 !space-y-0' : 'space-y-2'"
+    >
       {% include 'proofing/_project_cards.html' %}
     </div>
 

@@ -1039,6 +1039,19 @@ function proofingDashboard() {
       return parseInt(this.page, 10) < parseInt(this.totalPages, 10);
     },
     viewMode: 'folder',
+    layoutMode: (function () {
+      try {
+        return localStorage.getItem('proofing-layout-mode') === 'grid' ? 'grid' : 'list';
+      } catch (e) {
+        return 'list';
+      }
+    })(),
+    setLayoutMode(mode) {
+      this.layoutMode = mode === 'grid' ? 'grid' : 'list';
+      try {
+        localStorage.setItem('proofing-layout-mode', this.layoutMode);
+      } catch (e) {}
+    },
     showCreateFolderModal: false,
     newFolderName: '',
     createFolderParent: null,
